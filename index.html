@@ -223,34 +223,33 @@ let debrisB=new THREE.Group();
 
 // 6 windows
 const windowConfigs=[
-    {id:0, x:0,   z:-23, rotY:0,          inX:0,  inZ:1 },
-    {id:1, x:-15, z:-13, rotY:Math.PI/2,  inX:1,  inZ:0 },
-    {id:2, x:15,  z:-13, rotY:-Math.PI/2, inX:-1, inZ:0 },
-    {id:3, x:-15, z:22,  rotY:Math.PI/2,  inX:1,  inZ:0 },
-    {id:4, x:15,  z:22,  rotY:-Math.PI/2, inX:-1, inZ:0 },
-    {id:5, x:0,   z:35,  rotY:Math.PI,    inX:0,  inZ:-1},
+    {id:0, x:0,   z:-23, rotY:0,          inX:0,  inZ:1 },   // Allied South
+    {id:1, x:-15, z:-13, rotY:Math.PI/2,  inX:1,  inZ:0 },   // Allied West
+    {id:2, x:15,  z:-13, rotY:-Math.PI/2, inX:-1, inZ:0 },   // Allied East
+    {id:3, x:-15, z:22,  rotY:Math.PI/2,  inX:1,  inZ:0 },   // Axis West
+    {id:4, x:15,  z:22,  rotY:-Math.PI/2, inX:-1, inZ:0 },   // Axis East
+    {id:5, x:0,   z:35,  rotY:Math.PI,    inX:0,  inZ:-1},   // Axis North
+    {id:6, x:-36, z:5,   rotY:Math.PI/2,  inX:1,  inZ:0 },   // Basement West
 ];
-let windowState=[3,3,3,3,3,3];
-const barricadeGroups=Array(6).fill(0).map(()=>new THREE.Group());
+let windowState=[3,3,3,3,3,3,3];
+const barricadeGroups=Array(7).fill(0).map(()=>new THREE.Group());
 
 // ══════════════════════════════════════════════
 // A* PATHFINDING
 // Grid covers x: -15→15, z: -23→35  (1.5-unit cells)
 // ══════════════════════════════════════════════
-const NAV_CELL=1.5, NAV_OX=-36, NAV_OZ=-25;
-const NAV_COLS=34, NAV_ROWS=42;
+const NAV_CELL=1.5, NAV_OX=-37, NAV_OZ=-25;
+const NAV_COLS=35, NAV_ROWS=42;
 let navGrid=null, navR2=false, navR1=false;
 
 function isNavWalkable(wx,wz){
-    if(wx>-13&&wx<13&&wz>-22&&wz<-1.5) return true;  // Allied wing
-    // Basement room (x:-35→-22, z:0→10)
-    if(wx>-35&&wx<-22&&wz>0&&wz<10) return true;
-    // Stair tunnel (x:-21→-4, z:3→7)
-    if(wx>-21&&wx<-3&&wz>3&&wz<7) return true;
+    if(wx>-13  &&wx<13   &&wz>-22  &&wz<-1.5) return true; // Allied wing
+    if(wx>-34.5&&wx<-21.5&&wz>0.5  &&wz<9.5 ) return true; // Basement
+    if(wx>-21  &&wx<-3   &&wz>3.2  &&wz<6.8 ) return true; // Stairwell
     if(doorAUnlocked){
-        if(wx>-2.5&&wx<2.5&&wz>=-1.5&&wz<=11.5) return true; // corridor
+        if(wx>-2.5&&wx<2.5&&wz>=-1.5&&wz<=11) return true; // Corridor
         if(doorBUnlocked){
-            if(wx>-13&&wx<13&&wz>11.5&&wz<34.5) return true; // Axis wing
+            if(wx>-13&&wx<13&&wz>11&&wz<34.5) return true;  // Axis wing
         }
     }
     return false;
@@ -300,7 +299,7 @@ function aStar(sc,sr,ec,er){
     g[si]=0; f[si]=Math.abs(sc-ec)+Math.abs(sr-er);
     const DIRS=[[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.414],[-1,1,1.414],[1,-1,1.414],[1,1,1.414]];
     let iters=0;
-    while(open.size>0&&iters++<6000){
+    while(open.size>0&&iters++<8000){
         let cur=-1,bF=1e9; for(const i of open) if(f[i]<bF){bF=f[i];cur=i;}
         if(cur===ei){
             const path=[];let k=cur;
@@ -324,6 +323,25 @@ function findPath(fromPos,toPos){
     const s=worldToGrid(fromPos.x,fromPos.z),e=worldToGrid(toPos.x,toPos.z);
     return aStar(s.c,s.r,e.c,e.r);
 }
+// Alternate path: when stuck, route to a random nearby walkable cell then player
+function findAlternatePath(fromPos,toPos){
+    if(!navGrid) return[];
+    const s=worldToGrid(fromPos.x,fromPos.z);
+    // Pick a random walkable neighbour within radius 3 as intermediate
+    const candidates=[];
+    for(let dc=-3;dc<=3;dc++) for(let dr=-3;dr<=3;dr++){
+        if(dc===0&&dr===0) continue;
+        const nc=s.c+dc, nr=s.r+dr;
+        if(nc>=0&&nc<NAV_COLS&&nr>=0&&nr<NAV_ROWS&&navGrid[nr][nc]) candidates.push({c:nc,r:nr});
+    }
+    if(candidates.length===0) return findPath(fromPos,toPos);
+    const mid=candidates[Math.floor(Math.random()*candidates.length)];
+    const midWorld=gridToWorld(mid.c,mid.r);
+    const leg1=aStar(s.c,s.r,mid.c,mid.r);
+    const e=worldToGrid(toPos.x,toPos.z);
+    const leg2=aStar(mid.c,mid.r,e.c,e.r);
+    return [...leg1,...leg2];
+}
 
 // ══════════════════════════════════════════════
 // PLAYER COLLISION  (AABB push-out)
@@ -331,25 +349,45 @@ function findPath(fromPos,toPos){
 const PR=0.5;
 function getPlayerWalls(){
     const w=[];
-    // Allied wing
+    // ── Allied wing ──────────────────────────────────────────────
     w.push({minX:-16,maxX:16,  minZ:-25,maxZ:-22}); // south wall
     w.push({minX:-16,maxX:-14, minZ:-24,maxZ:-1 }); // west wall
     w.push({minX:14, maxX:16,  minZ:-24,maxZ:-1 }); // east wall
-    // Allied north wall — door gap x:-2→+2
-    w.push({minX:-16,maxX:-2,  minZ:-2,maxZ:0  });
-    w.push({minX:2,  maxX:16,  minZ:-2,maxZ:0  });
-    if(!doorAUnlocked) w.push({minX:-2,maxX:2,  minZ:-2,maxZ:0});
+    w.push({minX:-16,maxX:-2,  minZ:-2, maxZ:0  }); // north left flank
+    w.push({minX:2,  maxX:16,  minZ:-2, maxZ:0  }); // north right flank
+    if(!doorAUnlocked) w.push({minX:-2,maxX:2,minZ:-2,maxZ:0});
+
+    // ── Stairwell tunnel side walls (always present) ─────────────
+    // Only span from corridor outer face (x=-5) to basement east wall (x=-21)
+    // z=3 north wall and z=7 south wall
+    w.push({minX:-21,maxX:-4, minZ:2.5,maxZ:3.5}); // north
+    w.push({minX:-21,maxX:-4, minZ:6.5,maxZ:7.5}); // south
+
+    // ── Basement walls (always accessible) ───────────────────────
+    // Interior x:-21→-35, z:0→10
+    w.push({minX:-37,maxX:-35,minZ:-1, maxZ:2.5}); // west wall south of window
+    w.push({minX:-37,maxX:-35,minZ:7.5,maxZ:11 }); // west wall north of window
+    w.push({minX:-36,maxX:-21,minZ:-1.5,maxZ:0.5}); // north wall
+    w.push({minX:-36,maxX:-21,minZ:9.5, maxZ:11.5}); // south wall
+    // East wall (opening z:3→7 is the stair entry)
+    w.push({minX:-22,maxX:-20,minZ:-1, maxZ:2.5}); // south piece
+    w.push({minX:-22,maxX:-20,minZ:7.5,maxZ:11 }); // north piece
+
     if(doorAUnlocked){
-        // Corridor east wall (full run)
-        w.push({minX:3, maxX:5,   minZ:-2,maxZ:11});
-        // Corridor west wall — split around staircase opening z:3→7
-        w.push({minX:-5,maxX:-3,  minZ:-2,maxZ:2.5});  // south of opening
-        w.push({minX:-5,maxX:-3,  minZ:7.5,maxZ:11});  // north of opening
-        // Stairwell side walls (z=3 and z=7) — only x:-4→-21
-        w.push({minX:-22,maxX:-4, minZ:2.5,maxZ:3.5}); // north wall
-        w.push({minX:-22,maxX:-4, minZ:6.5,maxZ:7.5}); // south wall
-        w.push({minX:-22,maxX:-21,minZ:3,  maxZ:7  }); // far end wall
-        // Axis entry wall — door gap x:-2→+2
+        // ── Corridor walls ───────────────────────────────────────
+        // East wall x=+3→+5
+        w.push({minX:3,  maxX:5,  minZ:-1,maxZ:12 });
+        // West wall x=-5→-3, split around stairwell opening z:3→7
+        w.push({minX:-5, maxX:-3, minZ:-1, maxZ:2.5});
+        w.push({minX:-5, maxX:-3, minZ:7.5,maxZ:12 });
+        // Fill the solid building mass on each side of corridor,
+        // BUT only from corridor outer face to Allied/Axis wing inner face.
+        // Left (west) side: x=-14→-5, south of stair z:-1→3, north z:7→12
+        w.push({minX:-14,maxX:-5, minZ:-1,maxZ:3  }); // left south
+        w.push({minX:-14,maxX:-5, minZ:7, maxZ:12 }); // left north
+        // Right (east) side: x=+5→+14, full z:-1→+12
+        w.push({minX:5,  maxX:14, minZ:-1,maxZ:12 });
+        // ── Axis entry wall ──────────────────────────────────────
         w.push({minX:-16,maxX:-2, minZ:10,maxZ:12});
         w.push({minX:2,  maxX:16, minZ:10,maxZ:12});
         if(!doorBUnlocked) w.push({minX:-2,maxX:2,minZ:10,maxZ:12});
@@ -358,13 +396,6 @@ function getPlayerWalls(){
             w.push({minX:14, maxX:16, minZ:11,maxZ:36});
             w.push({minX:-16,maxX:16, minZ:34,maxZ:37});
         }
-        // Basement walls (x:-36→-22, z:0→10)
-        w.push({minX:-37,maxX:-35, minZ:-1,maxZ:11}); // west wall
-        w.push({minX:-36,maxX:-22, minZ:-2,maxZ: 0}); // north wall
-        w.push({minX:-36,maxX:-22, minZ:10,maxZ:12}); // south wall
-        // Basement east wall — opening z:3→7
-        w.push({minX:-23,maxX:-21, minZ:-1,maxZ:2.5}); // south of opening
-        w.push({minX:-23,maxX:-21, minZ:7.5,maxZ:11}); // north of opening
     }
     return w;
 }
@@ -510,87 +541,160 @@ addWall(-4,5, 0.5, 2,10, 5,matCorr);   // south of stair opening
 addWall(-4,5, 8.5, 2,10, 3,matCorr);   // north of stair opening
 addWall(-4,8.5,5,  2, 3, 4,matCorr);   // top bar above opening (y 7→10)
 
-// ─── STAIRCASE + BASEMENT ───────────────────────────────────────
-//  Stair opening in corridor west wall at x=-4, z:3→7
-//  Steps descend from x=-5 westward to x=-21 (10 steps × 1.6 wide)
-//  Stairwell tunnel: x:-4→-21, z:3→7
-//  Basement: x:-36→-22, z:0→10  (well clear of main building)
-//  Basement floor y=-4, camera y=-2
-// ────────────────────────────────────────────────────────────────
+// ─── BUILDING SIDE WALL CONTINUATIONS ────────────────────────────
+// The Allied west/east walls end at z=-2. Axis west/east start at z=+12.
+// We need to fill the gap (z=-2→+12) on both sides of the building
+// and also close the corridor sides (x:-14→-4 and x:+4→+14).
 
+// West outer wall continuation z=-2→+12 at x=-15
+//   Has stairwell opening at z=3→7 (4 wide)
+addWall(-15,5, 0.5, 2,10, 5,matCorr);   // south piece z:-2→+3
+addWall(-15,5, 9.5, 2,10, 5,matCorr);   // north piece z=+7→+12
+
+// East outer wall continuation z=-2→+12 at x=+15 (solid, no opening)
+addWall( 15,5, 5,   2,10,14,matCorr);
+
+// Close the solid wall MASS on either side of the corridor (floor-level fill slabs):
+// Left mass: x=-14→-4, z=-1→+3 (below stair opening) and z=+7→+11 (above)
+addWall(-9,5, 1,   10,10, 4,matCorr);   // left mass south  z:-1→+3
+addWall(-9,5, 9,   10,10, 4,matCorr);   // left mass north  z:+7→+11
+// Right mass: x=+4→+14, z=-1→+11 (solid, no opening)
+addWall( 9,5, 5,   10,10,12,matCorr);   // right mass full
+
+// Ceiling slab sealing the corridor top (matches corridor ceiling tile)
+const corrCeilMat=new THREE.MeshStandardMaterial({color:0x0e100e});
+const corrCeilL=new THREE.Mesh(new THREE.PlaneGeometry(10,12),corrCeilMat);
+corrCeilL.rotation.x=Math.PI/2; corrCeilL.position.set(-9,10,5); scene.add(corrCeilL);
+const corrCeilR=new THREE.Mesh(new THREE.PlaneGeometry(10,12),corrCeilMat);
+corrCeilR.rotation.x=Math.PI/2; corrCeilR.position.set(9,10,5); scene.add(corrCeilR);
+
+// ═══════════════════════════════════════════════════════════════════
+//  STAIRCASE + BASEMENT  (all measurements in world units)
+//
+//  Corridor west wall inner face: x = -3
+//  Corridor west wall outer face: x = -5  (wall centre x=-4, thickness 2)
+//  Stairwell opening in that wall at z:3→7
+//
+//  Steps:   x=-5 → x=-20  (10 steps × 1.5 wide, each drops 0.4)
+//  Stairwell tunnel:  x=-5→-20, z=3→7  (interior 4 deep)
+//  Stairwell side walls: z=2.7 (north outer) and z=7.3 (south outer)
+//  thickness = 0.6, so interior is z=3→7 exactly
+//
+//  Basement interior: x=-21→-35, z=0→10, floor y=-4
+//  Basement walls 2 units thick.
+//  East wall (x=-21 inner face, centre x=-22): opening z=3→7
+//
+//  "Gap fill" walls close the strip x=-14→-5 at z=3 and z=7
+//  (outside main building but outside corridor — they seal the tunnel entrance)
+// ═══════════════════════════════════════════════════════════════════
+
+const STAIR_STEPS=10, STAIR_W=1.5, STAIR_DROP=0.4;
+const STAIR_START_X=-5, STAIR_END_X=-20;  // x=-5 → -20
+const BASEMENT_Y=-4;
+
+// ── Steps — solid fill blocks from top surface to basement floor ─
 const stepMat=new THREE.MeshStandardMaterial({color:0x1c1f16,roughness:0.95});
-const numSteps=10, stepW=1.6, stepDrop=0.4, stepDepth=3.8;
-for(let i=0;i<numSteps;i++){
-    const sx=-5.0-i*stepW;
-    const stopY=-i*stepDrop;
-    const fillH=0.4+Math.abs(stopY)+0.5;
-    const fill=new THREE.Mesh(new THREE.BoxGeometry(stepW,fillH,stepDepth),stepMat);
-    fill.position.set(sx, stopY-fillH/2, 5);
+for(let i=0;i<STAIR_STEPS;i++){
+    const cx = STAIR_START_X - i*STAIR_W - STAIR_W*0.5;
+    const topY = -i*STAIR_DROP;
+    const fillH = Math.abs(topY - BASEMENT_Y) + 0.5;
+    const fill = new THREE.Mesh(new THREE.BoxGeometry(STAIR_W, fillH, 3.8), stepMat);
+    fill.position.set(cx, BASEMENT_Y + fillH*0.5, 5);
     fill.castShadow=true; fill.receiveShadow=true; scene.add(fill);
 }
 
-// Stairwell side walls — only span from x=-4 to x=-21 (corridor→basement)
-// Centred at x=-12.5, length=17
-const swMat=new THREE.MeshStandardMaterial({color:0x1e2018,roughness:1.0});
-addWall(-12.5, 4, 3,  17, 9, 0.4, swMat);  // north wall z=3
-addWall(-12.5, 4, 7,  17, 9, 0.4, swMat);  // south wall z=7
-// Far end wall of stairwell (at x=-21)
-addWall(-21.5, 4, 5, 1.0, 9, 3.8, swMat);
+// ── Stairwell tunnel side walls ──────────────────────────────────
+// Span from outer corridor wall (x=-5) to basement east wall inner (x=-21)
+// Length = 16, centre x=-13
+const swMat=new THREE.MeshStandardMaterial({color:0x252820,roughness:1.0});
+addWall(-13, 3, 2.7, 16, 9, 0.6, swMat);  // north wall (inner face z=3)
+addWall(-13, 3, 7.3, 16, 9, 0.6, swMat);  // south wall (inner face z=7)
+
+// Tunnel ceiling slab — flush with corridor floor (y=0), covers x:-5→-21
+const tunCeil=new THREE.Mesh(
+    new THREE.PlaneGeometry(16,3.6),
+    new THREE.MeshStandardMaterial({color:0x111210,roughness:1.0})
+);
+tunCeil.rotation.x=Math.PI/2; tunCeil.position.set(-13,0,5); scene.add(tunCeil);
+
+// ── Gap-fill walls (x:-14→-5, at z=2.7 and z=7.3) ───────────────
+// These close the strip between the Allied wing west wall and the corridor
+// west wall, at the tunnel entrance height. Length = 9, centre x=-9.5
+addWall(-9.5, 3, 2.7, 9, 9, 0.6, swMat);  // north gap fill
+addWall(-9.5, 3, 7.3, 9, 9, 0.6, swMat);  // south gap fill
+
+// Also a ceiling over that strip at y=0
+const gapCeil=new THREE.Mesh(
+    new THREE.PlaneGeometry(9,3.6),
+    new THREE.MeshStandardMaterial({color:0x111210,roughness:1.0})
+);
+gapCeil.rotation.x=Math.PI/2; gapCeil.position.set(-9.5,0,5); scene.add(gapCeil);
 
 // ── BASEMENT ROOM ────────────────────────────────────────────────
-// Interior: x -35→-22, z 0→10 (13 wide, 10 deep)
-// Floor at y=-4, wall height=9, y-centre=0.5
+// Interior: x -35→-21, z 0→10
+// Wall height 9 (covers floor y=-4 to y=5), wall centre y = BASEMENT_Y+4.5 = 0.5
+const BWCY = BASEMENT_Y+4.5;  // = 0.5
 const matBase=new THREE.MeshStandardMaterial({color:0x141a12,roughness:1.0});
 
-// East wall x=-22 ctr (inner x=-21.5) — opening z:3→7 aligned with stairwell
-addWall(-22, 0.5, 1.5, 1, 9, 3, matBase);  // south piece z:0→3
-addWall(-22, 0.5, 8.5, 1, 9, 3, matBase);  // north piece z:7→10
-addWall(-22, 7.5, 5,   1, 3, 4, matBase);  // lintel above opening
+// East wall (inner x=-21, centre x=-22, thickness 2)
+// Opening z:3→7 — south piece z:0→3 (len=3,cz=1.5), north piece z:7→10 (len=3,cz=8.5)
+addWall(-22, BWCY, 1.5, 2, 9, 3, matBase);  // south piece
+addWall(-22, BWCY, 8.5, 2, 9, 3, matBase);  // north piece
 
-// West wall x=-36 ctr (inner x=-35)
-addWall(-36, 0.5, 5, 1, 9, 11, matBase);
+// West wall (inner x=-35, centre x=-36) — WINDOW at z:3→7
+// South piece z:0→3 (len=3 cz=1.5), north piece z:7→10 (len=3 cz=8.5)
+addWall(-36, BWCY, 1.5, 2, 9, 3, matBase);  // south panel
+addWall(-36, BWCY, 8.5, 2, 9, 3, matBase);  // north panel
+addWall(-36, BWCY+2.5, 5, 2, 5, 4, matBase); // top bar above window (y 2.5→7)
+addWall(-36, BWCY-3.5, 5, 2, 1.2, 4, matBase); // sill
+// Barricade group 6 — basement west window
+barricadeGroups[6].position.set(-36,BASEMENT_Y,5);
+barricadeGroups[6].rotation.y=Math.PI/2;
+scene.add(barricadeGroups[6]); updateBarricades(6);
 
-// North wall z=-1 ctr (inner z=0) — x:-35→-22 (len=13 cx=-28.5)
-addWall(-28.5, 0.5, -1, 13, 9, 1, matBase);
+// North wall (inner z=0, centre z=-1, thickness 2), x:-35→-21 (len=14, cx=-28)
+addWall(-28, BWCY, -1, 14, 9, 2, matBase);
 
-// South wall z=11 ctr (inner z=10) — x:-35→-22
-addWall(-28.5, 0.5, 11, 13, 9, 1, matBase);
+// South wall (inner z=10, centre z=11, thickness 2)
+addWall(-28, BWCY, 11, 14, 9, 2, matBase);
 
-// Basement floor
+// Basement floor panel
 const bFloorMat=new THREE.MeshStandardMaterial({color:0x0f1210,roughness:1.0});
-const bFloor=new THREE.Mesh(new THREE.PlaneGeometry(13,10),bFloorMat);
-bFloor.rotation.x=-Math.PI/2; bFloor.position.set(-28.5,-4,5); scene.add(bFloor);
+const bFloor=new THREE.Mesh(new THREE.PlaneGeometry(14,10),bFloorMat);
+bFloor.rotation.x=-Math.PI/2; bFloor.position.set(-28,BASEMENT_Y,5); scene.add(bFloor);
 
-// Basement ceiling
-const bCeil=new THREE.Mesh(new THREE.PlaneGeometry(13,10),new THREE.MeshStandardMaterial({color:0x0d0f0c}));
-bCeil.rotation.x=Math.PI/2; bCeil.position.set(-28.5,5,5); scene.add(bCeil);
+// Basement ceiling panel
+const bCeil=new THREE.Mesh(
+    new THREE.PlaneGeometry(16,14),
+    new THREE.MeshStandardMaterial({color:0x0d0f0c})
+);
+bCeil.rotation.x=Math.PI/2; bCeil.position.set(-28,5,5); scene.add(bCeil);
 
 // Basement lighting
-const baseRedL=new THREE.PointLight(0xff2200,0.6,16);
-baseRedL.position.set(-28,0,5); scene.add(baseRedL);
-const baseColdL=new THREE.PointLight(0x8899bb,0.4,18);
-baseColdL.position.set(-30,3,8); scene.add(baseColdL);
+const baseRedL =new THREE.PointLight(0xff1100,0.8,18); baseRedL.position.set(-28,BASEMENT_Y+3,5);  scene.add(baseRedL);
+const baseColdL=new THREE.PointLight(0x6688aa,0.5,14); baseColdL.position.set(-32,BASEMENT_Y+3,8); scene.add(baseColdL);
+const stairGlow=new THREE.PointLight(0x445533,0.5,12); stairGlow.position.set(-12,-1,5);            scene.add(stairGlow);
 
 // Basement props — all flush against walls
 function bProp(cx,cy,cz,w,h,d,color){
     const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:0.9}));
     m.position.set(cx,cy,cz); m.castShadow=true; m.receiveShadow=true; scene.add(m);
 }
-bProp(-35.1, -3.5, 2,   0.3,1.0,1.2, 0x2a2216); // crate W wall
-bProp(-35.1, -3.5, 4,   0.3,1.2,1.2, 0x2a2216);
-bProp(-35.1, -3.5, 8,   0.3,1.0,1.2, 0x2a2216);
-bProp(-28.5, -3.5, 10.5,4.0,1.0,0.4, 0x1a1a12); // bench S wall
-bProp(-26.0, -1.5, -0.6,3.0,5.0,0.3, 0x181812); // tall shelf N wall
-bProp(-32.0, -3.5,  2,  1.4,1.0,1.2, 0x252018); // box
+bProp(-35.1,BASEMENT_Y+0.5, 2,  0.4,1.0,1.2,0x2a2216);
+bProp(-35.1,BASEMENT_Y+0.5, 5,  0.4,1.2,1.2,0x2a2216);
+bProp(-35.1,BASEMENT_Y+0.5, 8,  0.4,1.0,1.2,0x2a2216);
+bProp(-28,  BASEMENT_Y+0.5, 9.8,5.0,1.0,0.4,0x1a1a12);
+bProp(-25,  BASEMENT_Y+2.5,-0.5,3.0,5.0,0.3,0x181812);
+bProp(-31,  BASEMENT_Y+0.5, 3,  1.4,1.0,1.2,0x252018);
 
-// ── Floor-height function ─────────────────────────────────────────
+// ── Floor-height function (shared by player + zombies) ────────────
 window.getFloorHeight=function(px,pz){
-    // Basement room
-    if(px<-21.5&&px>-36&&pz>-0.5&&pz<10.5) return -4;
-    // Stair ramp zone — x:-4→-21, z:2.5→7.5
-    if(px<-4&&px>-21&&pz>2.5&&pz<7.5){
-        const t=Math.min(1,Math.max(0,(px+4)/(-17)));
-        return t*-4;
+    // Basement interior
+    if(px<-21&&px>-36&&pz>0&&pz<10) return BASEMENT_Y;
+    // Stairwell ramp: x=-5→-20, z=3→7
+    if(px<STAIR_START_X&&px>(STAIR_END_X-1)&&pz>3&&pz<7){
+        const t=Math.min(1,Math.max(0,(px-STAIR_START_X)/(STAIR_END_X-STAIR_START_X)));
+        return t*BASEMENT_Y;
     }
     return 0;
 };
@@ -909,7 +1013,7 @@ document.addEventListener('keydown',e=>{
         }
     }
     if(e.code==='KeyF'&&!isPaused&&!isGameOver){
-        for(let i=0;i<6;i++){
+        for(let i=0;i<7;i++){
             const wp=new THREE.Vector3(windowConfigs[i].x,0,windowConfigs[i].z);
             if(camera.position.distanceTo(wp)<6.0&&windowState[i]<3){
                 windowState[i]++;updateBarricades(i);score+=30;updateUI();
@@ -1025,7 +1129,11 @@ const pantsMat=new THREE.MeshStandardMaterial({color:0x1a2a3a,roughness:1.0});
 const shoeMat =new THREE.MeshStandardMaterial({color:0x0a0a0a,roughness:0.8});
 
 function spawnZombie(){
-    const avail=doorBUnlocked?windowConfigs:doorAUnlocked?windowConfigs.slice(0,3+1):windowConfigs.slice(0,3);
+    // Basement window (id:6) always available. Allied windows 0-2 always.
+    // Axis windows 3-5 only after doorB unlocked.
+    let avail=windowConfigs.slice(0,3).concat([windowConfigs[6]]); // Allied + Basement
+    if(doorAUnlocked) avail=avail.concat([]); // corridor unlocked but no new windows
+    if(doorBUnlocked) avail=avail.concat(windowConfigs.slice(3,6)); // Axis wings
     const win=avail[Math.floor(Math.random()*avail.length)];
     const z=new THREE.Group();
     const tg=new THREE.Group(); tg.position.y=1.6;
@@ -1084,12 +1192,12 @@ function startNextWave(){
 }
 function restartGame(){
     score=0;health=100;currentWave=1;zombiesToSpawn=5;zombiesSpawned=0;zombiesAlive=0;
-    windowState=[3,3,3,3,3,3];
+    windowState=[3,3,3,3,3,3,3];
     inventory=[{id:0,mag:weapons[0].maxMag,res:weapons[0].maxRes},null];
     equipWeaponSlot(0);
     zombies.forEach(z=>scene.remove(z));zombies=[];
     powerUps.forEach(p=>scene.remove(p));powerUps=[];
-    for(let i=0;i<6;i++) updateBarricades(i);
+    for(let i=0;i<7;i++) updateBarricades(i);
     if(doorAUnlocked){doorAUnlocked=false;debrisA=new THREE.Group();buildDebrisPile(debrisA,0,-1,4);}
     if(doorBUnlocked){doorBUnlocked=false;debrisB=new THREE.Group();buildDebrisPile(debrisB,0,11,4);}
     isGameOver=false;buyPromptEl.style.display='none';navGrid=null;
@@ -1130,8 +1238,8 @@ function updateBuyPrompt(){
 }
 function updateAreaName(){
     const px=camera.position.x, pz=camera.position.z;
-    if(px<-21&&pz>0&&pz<10)         areaNameEl.innerText='BASEMENT';
-    else if(px<-4&&pz>2.5&&pz<7.5) areaNameEl.innerText='STAIRWELL';
+    if(px<-20&&pz>-0.5&&pz<10.5)    areaNameEl.innerText='BASEMENT';
+    else if(px<-4&&pz>2.5&&pz<7.5)  areaNameEl.innerText='STAIRWELL';
     else if(pz<-1)                   areaNameEl.innerText='ALLIED WING';
     else if(pz<11)                   areaNameEl.innerText='CORRIDOR';
     else                             areaNameEl.innerText='POWER ROOM — AXIS WING';
@@ -1243,10 +1351,29 @@ function animate(){
             ud.rig.torso.position.y=1.6+Math.sin(ud.vaultProgress*Math.PI)*0.5;
             if(ud.vaultProgress>=1.0){ud.state='inside';ud.rig.torso.position.y=1.6;ud.path=[];ud.pathIndex=0;ud.lastPathTime=-1;}
         }else if(ud.state==='inside'){
-            const pf=new THREE.Vector3(camera.position.x,0,camera.position.z);
+            const pf=new THREE.Vector3(camera.position.x, 0, camera.position.z);
+
+            // ── Repath every frame ────────────────────────────────
             if(time-ud.lastPathTime>0.0){
-                ud.path=findPath(z.position,camera.position);ud.pathIndex=0;ud.lastPathTime=time;
+                ud.path=findPath(z.position,camera.position);
+                ud.pathIndex=0; ud.lastPathTime=time;
+                ud.lastMovePos=z.position.clone(); ud.stuckTimer=0;
             }
+
+            // ── Stuck detection ───────────────────────────────────
+            if(!ud.lastMovePos) ud.lastMovePos=z.position.clone();
+            const moveDist=z.position.distanceTo(ud.lastMovePos);
+            if(moveDist>0.05){ ud.lastMovePos=z.position.clone(); ud.stuckTimer=0; }
+            else { ud.stuckTimer=(ud.stuckTimer||0)+delta; }
+
+            if(ud.stuckTimer>0.4){
+                // Stuck — try alternate path
+                ud.path=findAlternatePath(z.position,camera.position);
+                ud.pathIndex=0; ud.lastPathTime=time;
+                ud.stuckTimer=0; ud.lastMovePos=z.position.clone();
+            }
+
+            // ── Follow path ───────────────────────────────────────
             let mt=pf;
             if(ud.path&&ud.pathIndex<ud.path.length){
                 const wp=ud.path[ud.pathIndex],wpW=gridToWorld(wp.c,wp.r);wpW.y=0;
@@ -1255,10 +1382,18 @@ function animate(){
                     if(ud.pathIndex<ud.path.length){mt=gridToWorld(ud.path[ud.pathIndex].c,ud.path[ud.pathIndex].r);mt.y=0;}
                 }else mt=wpW;
             }
+
             const prev=z.position.clone();
-            z.lookAt(mt);z.translateZ(delta*ud.speed);
-            if(!isNavWalkable(z.position.x,z.position.z)){z.position.copy(prev);ud.lastPathTime=-1;}
-            if(z.position.distanceTo(pf)<1.5&&time-ud.lastAttackTime>1.0){
+            z.lookAt(mt); z.translateZ(delta*ud.speed);
+            if(!isNavWalkable(z.position.x,z.position.z)){
+                z.position.copy(prev);
+                ud.stuckTimer=(ud.stuckTimer||0)+delta*3; // accelerate stuck counter on wall hit
+            }
+
+            // Smooth height following (stairs + basement)
+            const zFloor=window.getFloorHeight(z.position.x,z.position.z);
+            z.position.y+=(zFloor-z.position.y)*Math.min(1,14*delta);
+            if(z.position.distanceTo(camera.position)<1.8&&time-ud.lastAttackTime>1.0){
                 health-=25;lastHitTime=time;ud.lastAttackTime=time;
                 ud.rig.lArm.upper.rotation.x=-2.5;ud.rig.rArm.upper.rotation.x=-2.5;
                 setTimeout(()=>{if(ud.rig){ud.rig.lArm.upper.rotation.x=-1.5;ud.rig.rArm.upper.rotation.x=-1.5;}},200);
