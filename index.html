@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wittenau Sanatorium</title>
+    <style>
+        body { margin:0; overflow:hidden; background:#000; font-family:'Courier New',monospace; }
+        #ui { position:absolute; top:10px; left:10px; color:white; font-size:22px; text-shadow:2px 2px 0 #000; pointer-events:none; z-index:10; }
+        #waveDisplayContainer { position:absolute; top:10px; right:20px; color:darkred; font-size:38px; font-weight:bold; text-shadow:2px 2px 0 #000; pointer-events:none; z-index:10; }
+        #crosshair { position:absolute; top:50%; left:50%; color:rgba(255,255,255,0.7); font-size:30px; transform:translate(-50%,-50%); pointer-events:none; z-index:10; transition:color 0.1s; }
+        #blocker { position:absolute; width:100%; height:100%; background:rgba(0,0,0,0.9); z-index:20; display:flex; flex-direction:column; align-items:center; justify-content:center; color:white; cursor:pointer; }
+        #instructions { font-size:18px; text-align:center; max-width:520px; line-height:1.7; }
+        #healthContainer { width:200px; height:14px; background:#330000; border:2px solid #555; margin-top:8px; }
+        #healthBar { width:100%; height:100%; background:#00dd00; transition:width 0.2s,background 0.2s; }
+        #powerupUI { color:#ff2200; font-weight:bold; margin-top:4px; text-shadow:2px 2px 0 #000; }
+        #waveAnnouncement { position:absolute; top:40%; left:50%; transform:translate(-50%,-50%); color:darkred; font-size:96px; font-weight:bold; text-shadow:5px 5px 0 #000,0 0 24px red; pointer-events:none; z-index:15; opacity:0; display:none; transition:opacity 0.5s; }
+        #weaponAnnouncement { position:absolute; top:60%; left:50%; transform:translate(-50%,-50%); font-size:36px; font-weight:bold; color:#00ffff; text-shadow:2px 2px 0 #000; pointer-events:none; z-index:15; opacity:0; display:none; transition:opacity 0.3s; }
+        #powerupAnnouncement { position:absolute; top:30%; left:50%; transform:translate(-50%,-50%); font-size:56px; font-weight:bold; color:#ffff00; text-shadow:3px 3px 0 #000,0 0 16px #ffaa00; pointer-events:none; z-index:15; opacity:0; display:none; transition:opacity 0.3s; }
+        .hl { color:#00ffff; font-weight:bold; }
+        .sh { font-size:15px; color:#aaa; }
+        #buyPrompt { position:absolute; bottom:18%; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.85); border:2px solid #ffaa00; border-radius:10px; padding:13px 24px; color:white; text-align:center; pointer-events:none; z-index:12; display:none; min-width:230px; box-shadow:0 0 20px rgba(255,170,0,0.45); }
+        .bp-t { font-size:19px; font-weight:bold; color:#ffdd88; margin-bottom:4px; }
+        .bp-p { font-size:16px; color:#00ffcc; margin-bottom:6px; }
+        .bp-k { display:inline-block; background:#ffaa00; color:#000; font-weight:bold; font-size:14px; padding:3px 10px; border-radius:5px; }
+        #areaName { position:absolute; bottom:28%; left:50%; transform:translateX(-50%); font-size:18px; color:rgba(255,220,150,0.7); text-shadow:1px 1px 0 #000; pointer-events:none; z-index:11; letter-spacing:2px; }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+<div id="blocker"><div id="instructions">
+    <span style="font-size:36px;color:#8B0000;font-weight:bold;letter-spacing:2px;">WITTENAU SANATORIUM</span><br><br>
+    W A S D = Move &nbsp;|&nbsp; Mouse = Look<br>
+    Left Click = Shoot (Hold for auto-fire)<br>
+    <span style="color:#ff5555;font-weight:bold;">V = Knife</span> &nbsp;|&nbsp; R = Reload &nbsp;|&nbsp; <span style="color:#00ffff;">Q = Swap Weapon</span><br>
+    <span style="color:#00dd00;">F = Repair Barricade (near window)</span><br>
+    <span class="hl">E = Buy Door / Mystery Box</span><br>
+    <span style="color:#ffff00;">Walk over glowing cubes = Power-Up</span><br>
+    <span style="color:#ffaa00;">ESC = Pause</span><br><br>
+    <span style="color:#aaa;font-size:15px;">Two wings. Buy through the corridor to reach<br>the Power Room, then unlock the Mystery Box.</span><br><br>
+    <i>Click to Start</i>
+</div></div>
+
+<div id="waveAnnouncement"></div>
+<div id="weaponAnnouncement"></div>
+<div id="powerupAnnouncement"></div>
+<div id="ui">
+    Weapon: <span id="weaponDisplay" class="hl">M1911 Pistol</span> <span id="swapHint" class="sh"></span><br>
+    Ammo: <span id="magDisplay">7</span> / <span id="reserveDisplay">50</span><br>
+    Score: <span id="scoreDisplay">0</span>
+    <div id="healthContainer"><div id="healthBar"></div></div>
+    <div id="powerupUI"></div>
+</div>
+<div id="waveDisplayContainer">WAVE <span id="waveDisplay">1</span></div>
+<div id="crosshair">+</div>
+<div id="buyPrompt">
+    <div class="bp-t" id="bp-title">Door</div>
+    <div class="bp-p" id="bp-price">750 Points</div>
+    <span class="bp-k">[E] to Buy</span>
+</div>
+<div id="areaName"></div>
+
+<script>
+// ═══════════════════════════════════════════
+// MAP LAYOUT  (all coords in world units)
+//
+//  ┌─────────────────────┐
+//  │   ALLIED WING       │  z: -22 → -2   x: -14 → 14
+//  │  (starting area)    │  3 windows: S, W, E walls
+//  └──────┬──────────────┘
+//         │ DOOR A  (750 pts)  x:-3→3, z:-2
+//  ┌──────┴──────────────┐
+//  │    CORRIDOR          │  z: -2 → 10   x: -4 → 4
+//  └──────┬──────────────┘
+//         │ DOOR B  (1000 pts) x:-3→3, z:10
+//  ┌──────┴──────────────┐
+//  │   AXIS / POWER WING  │  z: 10 → 34   x: -14 → 14
+//  │  Mystery Box inside  │  3 windows: W, E, N walls
+//  └─────────────────────┘
+//
+// Windows:
+//  0 = Allied South  (z=-22, x=0)
+//  1 = Allied West   (x=-14, z=-13)
+//  2 = Allied East   (x=+14, z=-13)
+//  3 = Axis West     (x=-14, z=+21)
+//  4 = Axis East     (x=+14, z=+21)
+//  5 = Axis North    (z=+34, x=0)
+// ═══════════════════════════════════════════
+
+// ── WEAPON MODELS ───────────────────────────
+function buildPistol(){
+    const g=new THREE.Group();
+    const slide=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.12,0.5),new THREE.MeshStandardMaterial({color:0x2b2b2b,metalness:0.8,roughness:0.3}));
+    slide.position.set(0,0,-0.1); g.add(slide);
+    const grip=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.25,0.15),new THREE.MeshStandardMaterial({color:0x111111,roughness:0.9}));
+    grip.position.set(0,-0.15,0.05); grip.rotation.x=Math.PI/12; g.add(grip); return g;
+}
+function buildSMG(){
+    const g=new THREE.Group();
+    const recv=new THREE.Mesh(new THREE.BoxGeometry(0.08,0.15,0.6),new THREE.MeshStandardMaterial({color:0x1a1a1a,metalness:0.8,roughness:0.5})); g.add(recv);
+    const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.02,0.02,0.6,8),new THREE.MeshStandardMaterial({color:0x222222,metalness:0.9}));
+    barrel.rotation.x=Math.PI/2; barrel.position.set(0,0.02,-0.5); g.add(barrel);
+    const stock=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.15,0.4),new THREE.MeshStandardMaterial({color:0x4a2a12,roughness:0.9}));
+    stock.position.set(0,-0.1,0.4); stock.rotation.x=Math.PI/12; g.add(stock);
+    const drum=new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,0.1,16),new THREE.MeshStandardMaterial({color:0x111111,metalness:0.6}));
+    drum.rotation.z=Math.PI/2; drum.position.set(0,-0.15,-0.1); g.add(drum);
+    const fg=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.2,0.08),new THREE.MeshStandardMaterial({color:0x4a2a12,roughness:0.9}));
+    fg.position.set(0,-0.15,-0.4); fg.rotation.x=-Math.PI/8; g.add(fg); return g;
+}
+// MP40 — compact SMG, shorter and darker than Thompson
+function buildMP40(){
+    const g=new THREE.Group();
+    const body=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.12,0.55),new THREE.MeshStandardMaterial({color:0x111111,metalness:0.85,roughness:0.3}));
+    body.position.set(0,0,-0.05); g.add(body);
+    const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.018,0.55,8),new THREE.MeshStandardMaterial({color:0x0a0a0a,metalness:0.95}));
+    barrel.rotation.x=Math.PI/2; barrel.position.set(0,0.015,-0.44); g.add(barrel);
+    const mag=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.24,0.06),new THREE.MeshStandardMaterial({color:0x222222,metalness:0.7}));
+    mag.position.set(0,-0.17,-0.05); g.add(mag);
+    const stock=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.06,0.38),new THREE.MeshStandardMaterial({color:0x1a1a1a,metalness:0.6}));
+    stock.position.set(0,-0.04,0.34); g.add(stock);
+    // Folding stock brace
+    const brace=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.1,0.06),new THREE.MeshStandardMaterial({color:0x111111,metalness:0.8}));
+    brace.position.set(0,-0.08,0.52); g.add(brace);
+    return g;
+}
+// STG-44 Assault Rifle
+function buildSTG44(){
+    const g=new THREE.Group();
+    const body=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.13,0.75),new THREE.MeshStandardMaterial({color:0x1a1a1a,metalness:0.7,roughness:0.4}));
+    body.position.set(0,0,-0.1); g.add(body);
+    const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.018,0.018,0.7,8),new THREE.MeshStandardMaterial({color:0x111111,metalness:0.9}));
+    barrel.rotation.x=Math.PI/2; barrel.position.set(0,0.02,-0.55); g.add(barrel);
+    const mag=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.28,0.08),new THREE.MeshStandardMaterial({color:0x222222,metalness:0.6}));
+    mag.position.set(0,-0.16,-0.08); mag.rotation.x=Math.PI/14; g.add(mag);
+    const stock=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.1,0.45),new THREE.MeshStandardMaterial({color:0x3a1a08,roughness:0.95}));
+    stock.position.set(0,-0.06,0.38); stock.rotation.x=Math.PI/18; g.add(stock);
+    const guard=new THREE.Mesh(new THREE.BoxGeometry(0.03,0.06,0.12),new THREE.MeshStandardMaterial({color:0x111111}));
+    guard.position.set(0,-0.1,-0.35); g.add(guard);
+    return g;
+}
+// Kar98k — bolt-action sniper
+function buildKar98(){
+    const g=new THREE.Group();
+    const stock=new THREE.Mesh(new THREE.BoxGeometry(0.055,0.12,0.85),new THREE.MeshStandardMaterial({color:0x3a1a08,roughness:0.95}));
+    stock.position.set(0,-0.03,0.25); g.add(stock);
+    const action=new THREE.Mesh(new THREE.BoxGeometry(0.065,0.11,0.35),new THREE.MeshStandardMaterial({color:0x1a1a1a,metalness:0.85,roughness:0.3}));
+    action.position.set(0,0.01,-0.12); g.add(action);
+    const barrel=new THREE.Mesh(new THREE.CylinderGeometry(0.016,0.016,0.85,8),new THREE.MeshStandardMaterial({color:0x111111,metalness:0.95}));
+    barrel.rotation.x=Math.PI/2; barrel.position.set(0,0.015,-0.62); g.add(barrel);
+    // Bolt handle
+    const bolt=new THREE.Mesh(new THREE.CylinderGeometry(0.008,0.008,0.1,6),new THREE.MeshStandardMaterial({color:0x222222,metalness:0.9}));
+    bolt.rotation.z=Math.PI/2; bolt.position.set(0.06,0.02,-0.05); g.add(bolt);
+    const boltKnob=new THREE.Mesh(new THREE.BoxGeometry(0.018,0.018,0.018),new THREE.MeshStandardMaterial({color:0x333333,metalness:0.8}));
+    boltKnob.position.set(0.1,0.02,-0.05); g.add(boltKnob);
+    // Scope
+    const scope=new THREE.Mesh(new THREE.CylinderGeometry(0.022,0.022,0.28,8),new THREE.MeshStandardMaterial({color:0x0a0a0a,metalness:0.9}));
+    scope.rotation.x=Math.PI/2; scope.position.set(0,0.08,-0.1); g.add(scope);
+    return g;
+}
+// Ray Gun (wonder weapon)
+function buildRayGun(){
+    const g=new THREE.Group();
+    const body=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.14,0.45),new THREE.MeshStandardMaterial({color:0x1a3a1a,metalness:0.8,roughness:0.3}));
+    body.position.set(0,0,-0.05); g.add(body);
+    const emitter=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.025,0.3,8),new THREE.MeshStandardMaterial({color:0x223a22,metalness:0.9}));
+    emitter.rotation.x=Math.PI/2; emitter.position.set(0,0.02,-0.38); g.add(emitter);
+    const lens=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,0.04,12),new THREE.MeshStandardMaterial({color:0x00ff88,metalness:1.0,roughness:0.0,emissive:0x00ff44,emissiveIntensity:1.5}));
+    lens.rotation.x=Math.PI/2; lens.position.set(0,0.02,-0.54); g.add(lens);
+    const grip=new THREE.Mesh(new THREE.BoxGeometry(0.07,0.22,0.12),new THREE.MeshStandardMaterial({color:0x111111,roughness:0.9}));
+    grip.position.set(0,-0.15,0.08); grip.rotation.x=Math.PI/10; g.add(grip);
+    const tank=new THREE.Mesh(new THREE.CylinderGeometry(0.04,0.04,0.2,8),new THREE.MeshStandardMaterial({color:0x224422,metalness:0.7}));
+    tank.position.set(0,0.06,0.12); g.add(tank);
+    const orb=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.06,0.06),new THREE.MeshStandardMaterial({color:0x00ff88,emissive:0x00ff44,emissiveIntensity:2.0}));
+    orb.position.set(0,0.1,-0.05); g.add(orb);
+    return g;
+}
+
+const weapons=[
+    {id:0,name:'M1911 Pistol', maxMag:7,  maxRes:98,  rate:0.25,spread:0,    pellets:1, auto:false,damage:40,  build:buildPistol},
+    {id:1,name:'Thompson SMG', maxMag:30, maxRes:150, rate:0.09,spread:0.03, pellets:1, auto:true, damage:30,  build:buildSMG  },
+    {id:2,name:'MP40',         maxMag:32, maxRes:160, rate:0.08,spread:0.025,pellets:1, auto:true, damage:28,  build:buildMP40 },
+    {id:3,name:'STG-44',       maxMag:30, maxRes:120, rate:0.12,spread:0.02, pellets:1, auto:true, damage:55,  build:buildSTG44},
+    {id:4,name:'Kar98k',       maxMag:5,  maxRes:40,  rate:0.9, spread:0,    pellets:1, auto:false,damage:180, build:buildKar98},
+    {id:5,name:'Ray Gun',      maxMag:20, maxRes:160, rate:0.18,spread:0,    pellets:1, auto:false,damage:150, build:buildRayGun},
+];
+weapons.forEach(w=>w.model=w.build());
+
+// Weighted mystery box pool — excludes pistol (id:0).
+// Total weight = 100. Ray Gun is rarest.
+const boxPool=[
+    {id:1,weight:28},{id:2,weight:25},{id:3,weight:22},{id:4,weight:15},{id:5,weight:10}
+];
+function pickBoxWeapon(inv){
+    // Filter out weapons already held
+    const pool=boxPool.filter(e=>
+        !(inv[0]&&inv[0].id===e.id)&&!(inv[1]&&inv[1].id===e.id)
+    );
+    if(pool.length===0) return boxPool[Math.floor(Math.random()*boxPool.length)].id;
+    const total=pool.reduce((s,e)=>s+e.weight,0);
+    let r=Math.random()*total;
+    for(const e of pool){ r-=e.weight; if(r<=0) return e.id; }
+    return pool[pool.length-1].id;
+}
+weapons.forEach(w=>w.model=w.build());
+
+// ── GAME STATE ───────────────────────────────
+let inventory=[{id:0,mag:weapons[0].maxMag,res:weapons[0].maxRes},null];
+let activeSlot=0;
+let score=0,health=100,lastHitTime=0;
+let isGameOver=false,isPaused=true,hasStarted=false;
+let currentWave=1,zombiesToSpawn=5,zombiesSpawned=0;
+let zombiesAlive=0,lastSpawnTime=0,baseSpawnInterval=2.0;
+let killsSinceLastDrop=0,killsNeededForDrop=Math.floor(Math.random()*5)+8;
+let zombies=[],powerUps=[],tracers=[];
+let instakillActive=false,instakillEndTime=0;
+let isReloading=false;
+
+// Door states
+let doorAUnlocked=false;  // Allied→Corridor  750 pts
+let doorBUnlocked=false;  // Corridor→Axis   1000 pts
+let debrisA=new THREE.Group();
+let debrisB=new THREE.Group();
+
+// 6 windows
+const windowConfigs=[
+    {id:0, x:0,   z:-23, rotY:0,          inX:0,  inZ:1 },
+    {id:1, x:-15, z:-13, rotY:Math.PI/2,  inX:1,  inZ:0 },
+    {id:2, x:15,  z:-13, rotY:-Math.PI/2, inX:-1, inZ:0 },
+    {id:3, x:-15, z:22,  rotY:Math.PI/2,  inX:1,  inZ:0 },
+    {id:4, x:15,  z:22,  rotY:-Math.PI/2, inX:-1, inZ:0 },
+    {id:5, x:0,   z:35,  rotY:Math.PI,    inX:0,  inZ:-1},
+];
+let windowState=[3,3,3,3,3,3];
+const barricadeGroups=Array(6).fill(0).map(()=>new THREE.Group());
+
+// ══════════════════════════════════════════════
+// A* PATHFINDING
+// Grid covers x: -15→15, z: -23→35  (1.5-unit cells)
+// ══════════════════════════════════════════════
+const NAV_CELL=1.5, NAV_OX=-36, NAV_OZ=-25;
+const NAV_COLS=34, NAV_ROWS=42;
+let navGrid=null, navR2=false, navR1=false;
+
+function isNavWalkable(wx,wz){
+    if(wx>-13&&wx<13&&wz>-22&&wz<-1.5) return true;  // Allied wing
+    // Basement room (x:-35→-22, z:0→10)
+    if(wx>-35&&wx<-22&&wz>0&&wz<10) return true;
+    // Stair tunnel (x:-21→-4, z:3→7)
+    if(wx>-21&&wx<-3&&wz>3&&wz<7) return true;
+    if(doorAUnlocked){
+        if(wx>-2.5&&wx<2.5&&wz>=-1.5&&wz<=11.5) return true; // corridor
+        if(doorBUnlocked){
+            if(wx>-13&&wx<13&&wz>11.5&&wz<34.5) return true; // Axis wing
+        }
+    }
+    return false;
+}
+function rebuildNavGrid(){
+    navGrid=[];
+    for(let r=0;r<NAV_ROWS;r++){
+        navGrid[r]=[];
+        for(let c=0;c<NAV_COLS;c++){
+            const wx=NAV_OX+c*NAV_CELL+NAV_CELL*0.5;
+            const wz=NAV_OZ+r*NAV_CELL+NAV_CELL*0.5;
+            navGrid[r][c]=isNavWalkable(wx,wz);
+        }
+    }
+    navR1=doorAUnlocked; navR2=doorBUnlocked;
+}
+function worldToGrid(wx,wz){
+    return{c:Math.max(0,Math.min(NAV_COLS-1,Math.floor((wx-NAV_OX)/NAV_CELL))),
+           r:Math.max(0,Math.min(NAV_ROWS-1,Math.floor((wz-NAV_OZ)/NAV_CELL)))};
+}
+function gridToWorld(c,r){
+    return new THREE.Vector3(NAV_OX+c*NAV_CELL+NAV_CELL*0.5,0,NAV_OZ+r*NAV_CELL+NAV_CELL*0.5);
+}
+function nearestWalkable(c,r){
+    if(navGrid[r]&&navGrid[r][c]) return{c,r};
+    for(let rad=1;rad<8;rad++)
+        for(let dc=-rad;dc<=rad;dc++) for(let dr=-rad;dr<=rad;dr++){
+            if(Math.abs(dc)!==rad&&Math.abs(dr)!==rad) continue;
+            const nc=c+dc,nr=r+dr;
+            if(nc>=0&&nc<NAV_COLS&&nr>=0&&nr<NAV_ROWS&&navGrid[nr][nc]) return{c:nc,r:nr};
+        }
+    return{c,r};
+}
+function aStar(sc,sr,ec,er){
+    if(!navGrid) return[];
+    sc=Math.max(0,Math.min(NAV_COLS-1,sc)); sr=Math.max(0,Math.min(NAV_ROWS-1,sr));
+    ec=Math.max(0,Math.min(NAV_COLS-1,ec)); er=Math.max(0,Math.min(NAV_ROWS-1,er));
+    if(!navGrid[sr][sc]){const n=nearestWalkable(sc,sr);sc=n.c;sr=n.r;}
+    if(!navGrid[er][ec]){const n=nearestWalkable(ec,er);ec=n.c;er=n.r;}
+    if(sc===ec&&sr===er) return[];
+    const N=NAV_ROWS*NAV_COLS, idx=(c,r)=>r*NAV_COLS+c;
+    const si=idx(sc,sr),ei=idx(ec,er);
+    const open=new Set([si]);
+    const from=new Int32Array(N).fill(-1);
+    const g=new Float32Array(N).fill(1e9);
+    const f=new Float32Array(N).fill(1e9);
+    g[si]=0; f[si]=Math.abs(sc-ec)+Math.abs(sr-er);
+    const DIRS=[[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,1.414],[-1,1,1.414],[1,-1,1.414],[1,1,1.414]];
+    let iters=0;
+    while(open.size>0&&iters++<6000){
+        let cur=-1,bF=1e9; for(const i of open) if(f[i]<bF){bF=f[i];cur=i;}
+        if(cur===ei){
+            const path=[];let k=cur;
+            while(k!==si&&from[k]!==-1){path.unshift({c:k%NAV_COLS,r:Math.floor(k/NAV_COLS)});k=from[k];}
+            return path;
+        }
+        open.delete(cur);
+        const cc=cur%NAV_COLS,cr=Math.floor(cur/NAV_COLS);
+        for(const[dc,dr,cost] of DIRS){
+            const nc=cc+dc,nr=cr+dr;
+            if(nc<0||nc>=NAV_COLS||nr<0||nr>=NAV_ROWS||!navGrid[nr][nc]) continue;
+            if(dc!==0&&dr!==0&&(!navGrid[cr][nc]||!navGrid[nr][cc])) continue;
+            const ni=idx(nc,nr),ng=g[cur]+cost;
+            if(ng<g[ni]){from[ni]=cur;g[ni]=ng;f[ni]=ng+Math.abs(nc-ec)+Math.abs(nr-er);open.add(ni);}
+        }
+    }
+    return[];
+}
+function findPath(fromPos,toPos){
+    if(!navGrid||navR1!==doorAUnlocked||navR2!==doorBUnlocked) rebuildNavGrid();
+    const s=worldToGrid(fromPos.x,fromPos.z),e=worldToGrid(toPos.x,toPos.z);
+    return aStar(s.c,s.r,e.c,e.r);
+}
+
+// ══════════════════════════════════════════════
+// PLAYER COLLISION  (AABB push-out)
+// ══════════════════════════════════════════════
+const PR=0.5;
+function getPlayerWalls(){
+    const w=[];
+    // Allied wing
+    w.push({minX:-16,maxX:16,  minZ:-25,maxZ:-22}); // south wall
+    w.push({minX:-16,maxX:-14, minZ:-24,maxZ:-1 }); // west wall
+    w.push({minX:14, maxX:16,  minZ:-24,maxZ:-1 }); // east wall
+    // Allied north wall — door gap x:-2→+2
+    w.push({minX:-16,maxX:-2,  minZ:-2,maxZ:0  });
+    w.push({minX:2,  maxX:16,  minZ:-2,maxZ:0  });
+    if(!doorAUnlocked) w.push({minX:-2,maxX:2,  minZ:-2,maxZ:0});
+    if(doorAUnlocked){
+        // Corridor east wall (full run)
+        w.push({minX:3, maxX:5,   minZ:-2,maxZ:11});
+        // Corridor west wall — split around staircase opening z:3→7
+        w.push({minX:-5,maxX:-3,  minZ:-2,maxZ:2.5});  // south of opening
+        w.push({minX:-5,maxX:-3,  minZ:7.5,maxZ:11});  // north of opening
+        // Stairwell side walls (z=3 and z=7) — only x:-4→-21
+        w.push({minX:-22,maxX:-4, minZ:2.5,maxZ:3.5}); // north wall
+        w.push({minX:-22,maxX:-4, minZ:6.5,maxZ:7.5}); // south wall
+        w.push({minX:-22,maxX:-21,minZ:3,  maxZ:7  }); // far end wall
+        // Axis entry wall — door gap x:-2→+2
+        w.push({minX:-16,maxX:-2, minZ:10,maxZ:12});
+        w.push({minX:2,  maxX:16, minZ:10,maxZ:12});
+        if(!doorBUnlocked) w.push({minX:-2,maxX:2,minZ:10,maxZ:12});
+        if(doorBUnlocked){
+            w.push({minX:-16,maxX:-14,minZ:11,maxZ:36});
+            w.push({minX:14, maxX:16, minZ:11,maxZ:36});
+            w.push({minX:-16,maxX:16, minZ:34,maxZ:37});
+        }
+        // Basement walls (x:-36→-22, z:0→10)
+        w.push({minX:-37,maxX:-35, minZ:-1,maxZ:11}); // west wall
+        w.push({minX:-36,maxX:-22, minZ:-2,maxZ: 0}); // north wall
+        w.push({minX:-36,maxX:-22, minZ:10,maxZ:12}); // south wall
+        // Basement east wall — opening z:3→7
+        w.push({minX:-23,maxX:-21, minZ:-1,maxZ:2.5}); // south of opening
+        w.push({minX:-23,maxX:-21, minZ:7.5,maxZ:11}); // north of opening
+    }
+    return w;
+}
+function resolveCollisions(pos){
+    for(let pass=0;pass<2;pass++){
+        for(const wall of getPlayerWalls()){
+            if(pos.x+PR>wall.minX&&pos.x-PR<wall.maxX&&pos.z+PR>wall.minZ&&pos.z-PR<wall.maxZ){
+                const ol=[(pos.x+PR)-wall.minX,wall.maxX-(pos.x-PR),(pos.z+PR)-wall.minZ,wall.maxZ-(pos.z-PR)];
+                const m=Math.min(...ol);
+                if(m===ol[0])pos.x-=ol[0];
+                else if(m===ol[1])pos.x+=ol[1];
+                else if(m===ol[2])pos.z-=ol[2];
+                else pos.z+=ol[3];
+            }
+        }
+    }
+}
+
+// ══════════════════════════════════════════════
+// THREE.JS SETUP
+// ══════════════════════════════════════════════
+const clock=new THREE.Clock();
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x060808);
+scene.fog=new THREE.FogExp2(0x060808,0.018);
+
+const camera=new THREE.PerspectiveCamera(75,window.innerWidth/window.innerHeight,0.1,1000);
+camera.position.set(0,2,-10); camera.rotation.order='YXZ';
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth,window.innerHeight);
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+window.addEventListener('resize',()=>{
+    camera.aspect=window.innerWidth/window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth,window.innerHeight);
+});
+
+// ── LIGHTING ────────────────────────────────
+const ambient=new THREE.AmbientLight(0xffffff,0.22); scene.add(ambient);
+// Allied wing — warm flickery emergency lights
+const alliedL1=new THREE.PointLight(0xffcc66,1.3,30); alliedL1.position.set(-5,8,-14); alliedL1.castShadow=true; scene.add(alliedL1);
+const alliedL2=new THREE.PointLight(0xffcc66,1.1,28); alliedL2.position.set(5,8,-5);  scene.add(alliedL2);
+// Corridor — dim sickly green
+const corrL=new THREE.PointLight(0x88ff99,0.55,16); corrL.position.set(0,7,4); scene.add(corrL);
+// Axis wing — cold clinical blue-white
+const axisL1=new THREE.PointLight(0xbbddff,1.2,32); axisL1.position.set(-5,8,20); axisL1.castShadow=true; scene.add(axisL1);
+const axisL2=new THREE.PointLight(0xbbddff,1.0,28); axisL2.position.set(6,8,29); scene.add(axisL2);
+const flashL=new THREE.PointLight(0xffaa55,0,30); scene.add(flashL);
+// Flickering light vars
+let flickerTimer=0, flickerTarget=1.3;
+
+// ── FLOOR ───────────────────────────────────
+// ── FLOORS — exact per-room panels, no giant plane ──────────────
+const floorMat =new THREE.MeshStandardMaterial({color:0x1a1c14,roughness:0.95});
+const floorMat2=new THREE.MeshStandardMaterial({color:0x141614,roughness:0.95});
+const floorMatC=new THREE.MeshStandardMaterial({color:0x111210,roughness:0.95});
+function addFloor(cx,cz,w,d,mat){
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(w,d),mat);
+    m.rotation.x=-Math.PI/2; m.position.set(cx,0,cz); m.receiveShadow=true; scene.add(m);
+}
+addFloor(0,-12, 28,20, floorMat);   // Allied wing  x:-14→+14, z:-22→-2
+addFloor(0,  4,  6,12, floorMatC);  // Corridor     x:-3→+3,   z:-2→+10
+addFloor(0, 22, 28,22, floorMat2);  // Axis wing    x:-14→+14, z:+11→+33
+
+// ── CEILING TILES ────────────────────────────
+function addCeiling(cx,cz,w,d,color=0x111410){
+    const c=new THREE.Mesh(new THREE.PlaneGeometry(w,d),new THREE.MeshStandardMaterial({color}));
+    c.rotation.x=Math.PI/2; c.position.set(cx,10,cz); scene.add(c);
+}
+addCeiling(0,-12,28,20,0x111410);   // Allied wing
+addCeiling(0,4,8,12,0x0e100e);      // Corridor
+addCeiling(0,22,28,24,0x0d1014);    // Axis wing
+
+// ══════════════════════════════════════════════
+// WALL BUILDING
+// ══════════════════════════════════════════════
+function addWall(cx,cy,cz,sx,sy,sz,mat,ry=0){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat);
+    m.position.set(cx,cy,cz); m.rotation.y=ry;
+    m.castShadow=true; m.receiveShadow=true; scene.add(m);
+}
+
+const matAllied=new THREE.MeshStandardMaterial({color:0x2d3a1e,roughness:1.0});
+const matCorr  =new THREE.MeshStandardMaterial({color:0x252820,roughness:1.0});
+const matAxis  =new THREE.MeshStandardMaterial({color:0x1e2a2d,roughness:1.0});
+const matStair =new THREE.MeshStandardMaterial({color:0x1a1c14,roughness:1.0});
+
+// ═══════════════════════════════════════════════════════════════════
+//  WALLS — EXACT NON-OVERLAPPING
+//  Interior spaces (inner faces):
+//    Allied:   x -14→+14,  z -22→-2   side walls OWN the z-run
+//    Corridor: x  -3→ +3,  z  -2→+10
+//    Axis:     x -14→+14,  z +12→+34  entry wall at z=+11
+//  End walls fill BETWEEN side wall inner faces (width=28).
+//  No corner blocks needed — panels are cut to fit exactly.
+// ═══════════════════════════════════════════════════════════════════
+
+// ─── ALLIED WING ────────────────────────────────────────────────
+// West side wall x=-15 ctr, inner x=-14, full z:-22→-2 len=20 cz=-12
+//   Window 1 opening z:-15→-11 (4 wide):  south z:-22→-15 len=7, north z:-11→-2 len=9
+addWall(-15,5,-18.5, 2,10, 7,matAllied);  // south panel
+addWall(-15,5, -6.5, 2,10, 9,matAllied);  // north panel
+addWall(-15,7.5,-13, 2, 5, 4,matAllied);  // top bar
+addWall(-15,0.6,-13, 2,1.2,4,matAllied);  // sill
+barricadeGroups[1].position.set(-15,0,-13);
+barricadeGroups[1].rotation.y=Math.PI/2;
+scene.add(barricadeGroups[1]); updateBarricades(1);
+
+// East side wall x=+15, mirror
+addWall( 15,5,-18.5, 2,10, 7,matAllied);
+addWall( 15,5, -6.5, 2,10, 9,matAllied);
+addWall( 15,7.5,-13, 2, 5, 4,matAllied);
+addWall( 15,0.6,-13, 2,1.2,4,matAllied);
+barricadeGroups[2].position.set(15,0,-13);
+barricadeGroups[2].rotation.y=-Math.PI/2;
+scene.add(barricadeGroups[2]); updateBarricades(2);
+
+// South end wall z=-23 ctr, spans between side walls x:-14→+14 (w=28)
+//   Window 0 opening x:-2→+2: left panel w=12 cx=-8, right w=12 cx=+8
+addWall(-8, 5,-23, 12,10,2,matAllied);   // left panel
+addWall( 8, 5,-23, 12,10,2,matAllied);   // right panel
+addWall( 0, 7.5,-23, 4, 5,2,matAllied);  // top bar
+addWall( 0, 0.6,-23, 4,1.2,2,matAllied); // sill
+barricadeGroups[0].position.set(0,0,-23);
+scene.add(barricadeGroups[0]); updateBarricades(0);
+
+// Allied north wall z=-1 ctr, spans x:-14→+14
+//   Door gap x:-2→+2: left w=12 cx=-8, right w=12 cx=+8
+addWall(-8,5,-1, 12,10,2,matAllied);   // left flank
+addWall( 8,5,-1, 12,10,2,matAllied);   // right flank
+addWall( 0,8.5,-1, 4, 3,2,matAllied);  // lintel
+
+// ─── CORRIDOR ───────────────────────────────────────────────────
+// Interior x:-3→+3, z:-2→+10
+// East wall: full run z:-2→+10 len=12 cz=+4
+addWall( 4,5,4, 2,10,12,matCorr);
+
+// West wall: staircase opening at z:+3→+7 (4 wide)
+//   South piece z:-2→+3 len=5 cz=0.5, north piece z:+7→+10 len=3 cz=8.5
+addWall(-4,5, 0.5, 2,10, 5,matCorr);   // south of stair opening
+addWall(-4,5, 8.5, 2,10, 3,matCorr);   // north of stair opening
+addWall(-4,8.5,5,  2, 3, 4,matCorr);   // top bar above opening (y 7→10)
+
+// ─── STAIRCASE + BASEMENT ───────────────────────────────────────
+//  Stair opening in corridor west wall at x=-4, z:3→7
+//  Steps descend from x=-5 westward to x=-21 (10 steps × 1.6 wide)
+//  Stairwell tunnel: x:-4→-21, z:3→7
+//  Basement: x:-36→-22, z:0→10  (well clear of main building)
+//  Basement floor y=-4, camera y=-2
+// ────────────────────────────────────────────────────────────────
+
+const stepMat=new THREE.MeshStandardMaterial({color:0x1c1f16,roughness:0.95});
+const numSteps=10, stepW=1.6, stepDrop=0.4, stepDepth=3.8;
+for(let i=0;i<numSteps;i++){
+    const sx=-5.0-i*stepW;
+    const stopY=-i*stepDrop;
+    const fillH=0.4+Math.abs(stopY)+0.5;
+    const fill=new THREE.Mesh(new THREE.BoxGeometry(stepW,fillH,stepDepth),stepMat);
+    fill.position.set(sx, stopY-fillH/2, 5);
+    fill.castShadow=true; fill.receiveShadow=true; scene.add(fill);
+}
+
+// Stairwell side walls — only span from x=-4 to x=-21 (corridor→basement)
+// Centred at x=-12.5, length=17
+const swMat=new THREE.MeshStandardMaterial({color:0x1e2018,roughness:1.0});
+addWall(-12.5, 4, 3,  17, 9, 0.4, swMat);  // north wall z=3
+addWall(-12.5, 4, 7,  17, 9, 0.4, swMat);  // south wall z=7
+// Far end wall of stairwell (at x=-21)
+addWall(-21.5, 4, 5, 1.0, 9, 3.8, swMat);
+
+// ── BASEMENT ROOM ────────────────────────────────────────────────
+// Interior: x -35→-22, z 0→10 (13 wide, 10 deep)
+// Floor at y=-4, wall height=9, y-centre=0.5
+const matBase=new THREE.MeshStandardMaterial({color:0x141a12,roughness:1.0});
+
+// East wall x=-22 ctr (inner x=-21.5) — opening z:3→7 aligned with stairwell
+addWall(-22, 0.5, 1.5, 1, 9, 3, matBase);  // south piece z:0→3
+addWall(-22, 0.5, 8.5, 1, 9, 3, matBase);  // north piece z:7→10
+addWall(-22, 7.5, 5,   1, 3, 4, matBase);  // lintel above opening
+
+// West wall x=-36 ctr (inner x=-35)
+addWall(-36, 0.5, 5, 1, 9, 11, matBase);
+
+// North wall z=-1 ctr (inner z=0) — x:-35→-22 (len=13 cx=-28.5)
+addWall(-28.5, 0.5, -1, 13, 9, 1, matBase);
+
+// South wall z=11 ctr (inner z=10) — x:-35→-22
+addWall(-28.5, 0.5, 11, 13, 9, 1, matBase);
+
+// Basement floor
+const bFloorMat=new THREE.MeshStandardMaterial({color:0x0f1210,roughness:1.0});
+const bFloor=new THREE.Mesh(new THREE.PlaneGeometry(13,10),bFloorMat);
+bFloor.rotation.x=-Math.PI/2; bFloor.position.set(-28.5,-4,5); scene.add(bFloor);
+
+// Basement ceiling
+const bCeil=new THREE.Mesh(new THREE.PlaneGeometry(13,10),new THREE.MeshStandardMaterial({color:0x0d0f0c}));
+bCeil.rotation.x=Math.PI/2; bCeil.position.set(-28.5,5,5); scene.add(bCeil);
+
+// Basement lighting
+const baseRedL=new THREE.PointLight(0xff2200,0.6,16);
+baseRedL.position.set(-28,0,5); scene.add(baseRedL);
+const baseColdL=new THREE.PointLight(0x8899bb,0.4,18);
+baseColdL.position.set(-30,3,8); scene.add(baseColdL);
+
+// Basement props — all flush against walls
+function bProp(cx,cy,cz,w,h,d,color){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:0.9}));
+    m.position.set(cx,cy,cz); m.castShadow=true; m.receiveShadow=true; scene.add(m);
+}
+bProp(-35.1, -3.5, 2,   0.3,1.0,1.2, 0x2a2216); // crate W wall
+bProp(-35.1, -3.5, 4,   0.3,1.2,1.2, 0x2a2216);
+bProp(-35.1, -3.5, 8,   0.3,1.0,1.2, 0x2a2216);
+bProp(-28.5, -3.5, 10.5,4.0,1.0,0.4, 0x1a1a12); // bench S wall
+bProp(-26.0, -1.5, -0.6,3.0,5.0,0.3, 0x181812); // tall shelf N wall
+bProp(-32.0, -3.5,  2,  1.4,1.0,1.2, 0x252018); // box
+
+// ── Floor-height function ─────────────────────────────────────────
+window.getFloorHeight=function(px,pz){
+    // Basement room
+    if(px<-21.5&&px>-36&&pz>-0.5&&pz<10.5) return -4;
+    // Stair ramp zone — x:-4→-21, z:2.5→7.5
+    if(px<-4&&px>-21&&pz>2.5&&pz<7.5){
+        const t=Math.min(1,Math.max(0,(px+4)/(-17)));
+        return t*-4;
+    }
+    return 0;
+};
+
+// ─── AXIS ENTRY WALL z=+11 ctr ──────────────────────────────────
+//   Door gap x:-2→+2, same layout as allied north wall
+addWall(-8,5,11, 12,10,2,matAxis);
+addWall( 8,5,11, 12,10,2,matAxis);
+addWall( 0,8.5,11, 4, 3,2,matAxis);   // lintel
+
+// ─── AXIS WING ──────────────────────────────────────────────────
+// Interior x:-14→+14, z:+12→+34
+// West side wall x=-15, z:+12→+34 len=22 cz=+23
+//   Window 3 opening z:+20→+24 (4 wide): south z:12→20 len=8 cz=16, north z:24→34 len=10 cz=29
+addWall(-15,5, 16, 2,10, 8,matAxis);
+addWall(-15,5, 29, 2,10,10,matAxis);
+addWall(-15,7.5,22, 2, 5, 4,matAxis);
+addWall(-15,0.6,22, 2,1.2,4,matAxis);
+barricadeGroups[3].position.set(-15,0,22);
+barricadeGroups[3].rotation.y=Math.PI/2;
+scene.add(barricadeGroups[3]); updateBarricades(3);
+
+// East side wall x=+15
+addWall( 15,5, 16, 2,10, 8,matAxis);
+addWall( 15,5, 29, 2,10,10,matAxis);
+addWall( 15,7.5,22, 2, 5, 4,matAxis);
+addWall( 15,0.6,22, 2,1.2,4,matAxis);
+barricadeGroups[4].position.set(15,0,22);
+barricadeGroups[4].rotation.y=-Math.PI/2;
+scene.add(barricadeGroups[4]); updateBarricades(4);
+
+// Axis north wall z=+35 ctr, spans x:-14→+14
+//   Window 5 opening x:-2→+2
+addWall(-8,5, 35, 12,10,2,matAxis);
+addWall( 8,5, 35, 12,10,2,matAxis);
+addWall( 0,7.5,35,  4, 5,2,matAxis);
+addWall( 0,0.6,35,  4,1.2,2,matAxis);
+barricadeGroups[5].position.set(0,0,35);
+barricadeGroups[5].rotation.y=Math.PI;
+scene.add(barricadeGroups[5]); updateBarricades(5);
+
+// ── MYSTERY BOX (Axis wing, back corner) ─────
+const mysteryBoxGroup=new THREE.Group();
+mysteryBoxGroup.position.set(-8,0,28);
+const bBase=new THREE.Mesh(new THREE.BoxGeometry(3,1,1.2),new THREE.MeshStandardMaterial({color:0x3a2211,roughness:0.8}));
+bBase.position.y=0.5; bBase.castShadow=true; bBase.receiveShadow=true; mysteryBoxGroup.add(bBase);
+const bLid=new THREE.Mesh(new THREE.BoxGeometry(3.1,0.2,1.3),new THREE.MeshStandardMaterial({color:0x221100,roughness:0.9}));
+bLid.position.y=1.1; bLid.castShadow=true; mysteryBoxGroup.add(bLid);
+const bGlow=new THREE.PointLight(0x00ffff,1.5,8); bGlow.position.set(0,1.5,0); mysteryBoxGroup.add(bGlow);
+scene.add(mysteryBoxGroup);
+
+// ══════════════════════════════════════════════
+// BARRICADES
+// ══════════════════════════════════════════════
+function updateBarricades(winId){
+    const bg=barricadeGroups[winId];
+    while(bg.children.length) bg.remove(bg.children[0]);
+    const bMat=new THREE.MeshStandardMaterial({color:0x4a2e15,roughness:1.0});
+    for(let i=0;i<windowState[winId];i++){
+        const b=new THREE.Mesh(new THREE.BoxGeometry(4.2,0.4,0.15),bMat);
+        b.position.set(0,1.5+i*0.6,0); b.rotation.z=(Math.random()-0.5)*0.1;
+        b.castShadow=true; b.receiveShadow=true; bg.add(b);
+    }
+}
+
+// ══════════════════════════════════════════════
+// ASYLUM PROPS  (all flush against walls, nothing mid-floor)
+// prop(cx, cy, cz, w, h, d, color, rotY)
+// cy = vertical centre; bottom = cy - h/2; must be >= 0
+// ══════════════════════════════════════════════
+function prop(cx,cy,cz,w,h,d,color,ry=0){
+    const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:0.9}));
+    m.position.set(cx,cy,cz); m.rotation.y=ry; m.castShadow=true; m.receiveShadow=true; scene.add(m);
+}
+// ─── Allied wing (inner faces: W x=-14, E x=+14, S z=-22, N z=-2) ───
+// Beds against west wall (cx=-13.5 so right edge touches x=-14)
+prop(-13.5,0.25,-20, 1,0.5,2.2, 0x55554a);  // bed SW
+prop(-13.5,0.25, -7, 1,0.5,2.2, 0x55554a);  // bed NW
+// Beds against east wall
+prop( 13.5,0.25,-20, 1,0.5,2.2, 0x55554a);  // bed SE
+prop( 13.5,0.25, -7, 1,0.5,2.2, 0x55554a);  // bed NE
+// Desk flush against south wall (inner z=-22, desk depth=0.6 → cz=-21.7)
+prop(  0,0.35,-21.7, 3.5,0.7,0.6, 0x333a28); // nurse station
+// Shelves against south-west corner
+prop(-12,1.0,-21.7, 1.5,2.0,0.4, 0x2a3322); // shelf W
+prop( 12,1.0,-21.7, 1.5,2.0,0.4, 0x2a3322); // shelf E
+// Fuse boxes mounted on west & east walls
+prop(-14.1,1.5,-21, 0.2,3.0,1.2, 0x1a2a1a); // fuse box W
+prop( 14.1,1.5,-21, 0.2,3.0,1.2, 0x1a2a1a); // fuse box E
+// Overturned cabinet against north wall (inner z=-2, depth=0.5 → cz=-2.25)
+prop(-7,0.5,-2.25, 1.4,1.0,0.5, 0x332211);  // cabinet left of door
+prop( 7,0.5,-2.25, 1.4,1.0,0.5, 0x332211);  // cabinet right of door
+
+// ─── Corridor ────────────────────────────────────────────────────
+// Nothing on the floor — fire extinguisher on east wall near stair
+prop( 3.8,0.6,2, 0.3,1.2,0.3, 0xaa2211);   // fire extinguisher (east wall)
+
+// ─── Axis wing (inner faces: W x=-14, E x=+14, S z=+12, N z=+34) ───
+// Generator boxes against entry wall (inner z=+12, depth=0.5 → cz=12.25)
+prop(-7,0.8,12.3, 2.0,1.6,0.5, 0x1a1a2a);  // generator L
+prop( 7,0.8,12.3, 2.0,1.6,0.5, 0x1a1a2a);  // generator R
+// Operating table off-centre (clear walking path)
+prop( 8,0.45,20, 0.9,0.9,2.0, 0x3a4455);   // operating table
+// Beds against west & east walls
+prop(-13.5,0.25,15, 1,0.5,2.2, 0x55554a);  // bed SW
+prop( 13.5,0.25,15, 1,0.5,2.2, 0x55554a);  // bed SE
+prop(-13.5,0.25,28, 1,0.5,2.2, 0x55554a);  // bed NW
+prop( 13.5,0.25,28, 1,0.5,2.2, 0x55554a);  // bed NE
+// Bench against north wall (inner z=+34, depth=0.5 → cz=33.75)
+prop( 0,0.3,33.75, 3.5,0.6,0.5, 0x1a2218); // bench
+prop(-12,1.0,33.75, 1.5,2.0,0.4, 0x1e2a22);// shelf NW
+// Fuse box on north wall
+prop(-14.1,1.5,28, 0.2,3.0,1.2, 0x1a1a2a); // fuse box axis-W
+
+// Power indicator lights (Axis side)
+const powerLightA=new THREE.PointLight(0x00ff44,0,5); powerLightA.position.set(-7,2,13); scene.add(powerLightA);
+const powerLightB=new THREE.PointLight(0x00ff44,0,5); powerLightB.position.set( 7,2,13); scene.add(powerLightB);
+
+// ══════════════════════════════════════════════
+// DOOR DEBRIS PILES
+// ══════════════════════════════════════════════
+function buildDebrisPile(group,cx,cz,w){
+    const mat=new THREE.MeshStandardMaterial({color:0x5a3a20,roughness:1.0});
+    // Exact-width planks stacked to fill the doorway gap completely
+    const pieces=[
+        [w,1.0,0.9,  0,  0.5, 0,  0,     0.05, 0.04],
+        [w,0.9,0.8,  0,  1.4, 0.1,0.06, -0.1,  0.05],
+        [w,0.8,0.7, -0.1,2.2,-0.1,0.04,  0.12,-0.06],
+        [w,1.0,0.7,  0,  3.1, 0,  0,     0.04, 0.03],
+        [w,0.9,0.6,  0.1,4.0, 0.1,0.05, -0.08, 0.06],
+        [w,0.8,0.6,  0,  4.8,-0.1,0.03,  0.06,-0.04],
+        [w,0.9,0.5,  0,  5.6, 0,  0,     0.05, 0.02],
+    ];
+    pieces.forEach(([pw,ph,pd,ox,oy,oz,rx,ry,rz])=>{
+        const m=new THREE.Mesh(new THREE.BoxGeometry(pw,ph,pd),mat);
+        m.position.set(cx+ox, oy, cz+oz);
+        m.rotation.set(rx,ry,rz);
+        m.castShadow=true; m.receiveShadow=true; group.add(m);
+    });
+    const gl=new THREE.PointLight(0xffaa00,1.6,5);
+    gl.position.set(cx, 3.5, cz-1.5); group.add(gl);
+    scene.add(group);
+}
+buildDebrisPile(debrisA, 0,-1, 4); // Door A (Allied→Corridor, z=-2)
+buildDebrisPile(debrisB, 0,11, 4); // Door B (Corridor→Axis,   z=10)
+
+// ══════════════════════════════════════════════
+// GUN + KNIFE
+// ══════════════════════════════════════════════
+const gunContainer=new THREE.Group();
+gunContainer.position.set(0.25,-0.3,-0.6);
+camera.add(gunContainer); scene.add(camera);
+// Knife view model — proper blade + handle
+const knifeGroup = new THREE.Group();
+// Blade — thin, long, tapering (simulate with two parts)
+const bladeMat = new THREE.MeshStandardMaterial({color:0xdddddd,metalness:0.95,roughness:0.1});
+const bladeBody = new THREE.Mesh(new THREE.BoxGeometry(0.012,0.03,0.28),bladeMat);
+bladeBody.position.set(0,0.01,-0.18); knifeGroup.add(bladeBody);
+const bladeTip = new THREE.Mesh(new THREE.BoxGeometry(0.01,0.018,0.12),bladeMat);
+bladeTip.position.set(0,0.004,-0.39); bladeTip.rotation.x=0.15; knifeGroup.add(bladeTip);
+// Serrated back edge (guard bump)
+const guard = new THREE.Mesh(new THREE.BoxGeometry(0.02,0.04,0.025),new THREE.MeshStandardMaterial({color:0x888888,metalness:0.9,roughness:0.2}));
+guard.position.set(0,0,-0.02); knifeGroup.add(guard);
+// Handle — dark wrapped grip
+const handleMat = new THREE.MeshStandardMaterial({color:0x1a0f08,roughness:0.95});
+const handle = new THREE.Mesh(new THREE.BoxGeometry(0.022,0.035,0.14),handleMat);
+handle.position.set(0,-0.005,0.09); knifeGroup.add(handle);
+// Handle wrap ridges
+for(let i=0;i<4;i++){
+    const wrap=new THREE.Mesh(new THREE.BoxGeometry(0.025,0.038,0.008),new THREE.MeshStandardMaterial({color:0x2a1a0a,roughness:1.0}));
+    wrap.position.set(0,-0.004,0.035+i*0.028); knifeGroup.add(wrap);
+}
+knifeGroup.position.set(0.08,-0.12,-0.25);
+knifeGroup.rotation.set(0.1, 0.3, -0.1);
+knifeGroup.visible=false;
+camera.add(knifeGroup);
+let isKnifing=false;
+gunContainer.add(weapons[inventory[activeSlot].id].model);
+
+// ══════════════════════════════════════════════
+// UI + INPUT
+// ══════════════════════════════════════════════
+const blocker=document.getElementById('blocker');
+const instructions=document.getElementById('instructions');
+const buyPromptEl=document.getElementById('buyPrompt');
+const bpTitle=document.getElementById('bp-title');
+const bpPrice=document.getElementById('bp-price');
+const areaNameEl=document.getElementById('areaName');
+let isMouseDown=false,canShootSemi=true,lastFireTime=0;
+
+// Start game on blocker click — no pointer lock needed
+blocker.addEventListener('click', ()=>{
+    if(isGameOver) return;
+    blocker.style.display='none';
+    isPaused=false; hasStarted=true;
+    document.body.style.cursor='none';
+    clock.getDelta();
+    try { document.body.requestPointerLock(); } catch(e){}
+});
+
+// ESC to pause/resume — hide/show cursor too
+document.addEventListener('keydown', e=>{
+    if(e.code==='Escape' && hasStarted && !isGameOver){
+        e.preventDefault();
+        if(!isPaused){
+            isPaused=true; isMouseDown=false;
+            document.body.style.cursor='default';
+            blocker.style.display='flex';
+            buyPromptEl.style.display='none';
+            instructions.innerHTML='<span style="font-size:40px;color:white;font-weight:bold;">PAUSED</span><br><br><i>Click to Resume</i>';
+        }
+    }
+},{ capture: true });
+
+blocker.addEventListener('click', ()=>{
+    if(!isGameOver && hasStarted && isPaused){
+        blocker.style.display='none'; isPaused=false;
+        document.body.style.cursor='none';
+    }
+});
+
+// Pointer lock change — only used if pointer lock actually works
+document.addEventListener('pointerlockchange',()=>{
+    if(document.pointerLockElement===document.body){
+        if(!hasStarted){ blocker.style.display='none'; isPaused=false; hasStarted=true; clock.getDelta(); }
+    }
+});
+
+// Mouse look — works with OR without pointer lock
+let lastMouseX=0, lastMouseY=0, mouseActive=false;
+document.addEventListener('mousemove',e=>{
+    if(isPaused||isGameOver||!hasStarted) return;
+    if(document.pointerLockElement===document.body){
+        // Pointer lock path — use movementX/Y directly
+        camera.rotation.y -= e.movementX*0.002;
+        camera.rotation.x = Math.max(-Math.PI/2,Math.min(Math.PI/2, camera.rotation.x - e.movementY*0.002));
+    } else {
+        // Fallback: drag to look (hold left mouse button)
+        if(isMouseDown){
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            camera.rotation.y -= dx*0.003;
+            camera.rotation.x = Math.max(-Math.PI/2,Math.min(Math.PI/2, camera.rotation.x - dy*0.003));
+        }
+        lastMouseX=e.clientX; lastMouseY=e.clientY;
+    }
+});
+document.addEventListener('mousedown',e=>{
+    if(!isPaused&&!isGameOver&&hasStarted&&e.button===0){ isMouseDown=true; lastMouseX=e.clientX; lastMouseY=e.clientY; }
+});
+document.addEventListener('mouseup',e=>{if(e.button===0){isMouseDown=false;canShootSemi=true;}});
+const keys={KeyW:false,KeyA:false,KeyS:false,KeyD:false};
+
+function equipWeaponSlot(slot){
+    if(!inventory[slot]) return;
+    isReloading=false;
+    while(gunContainer.children.length) gunContainer.remove(gunContainer.children[0]);
+    activeSlot=slot;
+    const model=weapons[inventory[activeSlot].id].model;
+    model.position.set(0,0,0); model.rotation.set(0,0,0); gunContainer.add(model);
+    gunContainer.position.y=-0.8; setTimeout(()=>gunContainer.position.y=-0.3,150); updateUI();
+}
+function showAnn(text){
+    const el=document.getElementById('weaponAnnouncement');
+    el.innerText=text; el.style.display='block';
+    setTimeout(()=>el.style.opacity='1',10);
+    setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.style.display='none',300);},2500);
+}
+
+document.addEventListener('keydown',e=>{
+    if(keys.hasOwnProperty(e.code)) keys[e.code]=true;
+    if(isGameOver&&e.code==='Space'){restartGame();return;}
+    const aw=inventory[activeSlot],wd=weapons[aw.id];
+    if(e.code==='KeyQ'&&!isPaused&&!isGameOver){const ns=activeSlot===0?1:0;if(inventory[ns])equipWeaponSlot(ns);}
+    if(e.code==='KeyR'&&!isPaused&&!isGameOver&&!isReloading&&!isKnifing){
+        const need=wd.maxMag-aw.mag;
+        if(need>0&&aw.res>0){
+            isReloading=true;
+            gunContainer.rotation.x=-Math.PI/4;
+            setTimeout(()=>{
+                gunContainer.rotation.x=0;
+                const take=Math.min(need,aw.res);
+                aw.mag+=take; aw.res-=take;
+                isReloading=false;
+                updateUI();
+            },600);
+        }
+    }
+    if(e.code==='KeyV'&&!isPaused&&!isGameOver&&!isKnifing&&!isReloading){
+        isKnifing=true;
+        knifeGroup.visible=true;
+        knifeGroup.position.set(0.12,-0.05,-0.38);
+        knifeGroup.rotation.set(-0.3,0.3,-0.1);
+        // Hold for 400ms then snap back and hide
+        setTimeout(()=>{
+            knifeGroup.position.set(0.08,-0.12,-0.25);
+            knifeGroup.rotation.set(0.1,0.3,-0.1);
+        },400);
+        setTimeout(()=>{
+            knifeGroup.visible=false;
+            isKnifing=false;
+        },800);
+        raycaster.setFromCamera(new THREE.Vector2(0,0),camera);
+        for(const hit of raycaster.intersectObjects(zombies,true)){
+            if(hit.distance<3.0){
+                let obj=hit.object;while(obj&&!zombies.includes(obj))obj=obj.parent;
+                if(obj&&['inside','breaking','vaulting'].includes(obj.userData.state)){
+                    document.getElementById('crosshair').style.color='red';
+                    setTimeout(()=>document.getElementById('crosshair').style.color='rgba(255,255,255,0.7)',100);
+                    const dmg=instakillActive?10000:150;
+                    obj.userData.health-=dmg; score+=10;
+                    if(obj.userData.health<=0)killZombie(obj,100);else updateUI();
+                    break;
+                }
+            }
+        }
+    }
+    if(e.code==='KeyF'&&!isPaused&&!isGameOver){
+        for(let i=0;i<6;i++){
+            const wp=new THREE.Vector3(windowConfigs[i].x,0,windowConfigs[i].z);
+            if(camera.position.distanceTo(wp)<6.0&&windowState[i]<3){
+                windowState[i]++;updateBarricades(i);score+=30;updateUI();
+                gunContainer.position.z-=0.1;gunContainer.rotation.x-=0.2;
+                setTimeout(()=>{gunContainer.position.z+=0.1;gunContainer.rotation.x+=0.2;},100);
+                break;
+            }
+        }
+    }
+    if(e.code==='KeyE'&&!isPaused&&!isGameOver){
+        // Door A
+        if(!doorAUnlocked&&camera.position.distanceTo(new THREE.Vector3(0,2,-1))<4.5){
+            if(score>=750){
+                score-=750;doorAUnlocked=true;scene.remove(debrisA);
+                rebuildNavGrid();updateUI();showAnn('CORRIDOR UNLOCKED!');
+            }
+            return;
+        }
+        // Door B
+        if(doorAUnlocked&&!doorBUnlocked&&camera.position.distanceTo(new THREE.Vector3(0,2,11))<4.5){
+            if(score>=1000){
+                score-=1000;doorBUnlocked=true;scene.remove(debrisB);
+                rebuildNavGrid();updateUI();showAnn('POWER ROOM UNLOCKED!');
+            }
+            return;
+        }
+        // Mystery box
+        if(doorBUnlocked&&camera.position.distanceTo(mysteryBoxGroup.position)<4.0&&score>=1000){
+            score-=1000;
+            const ni=pickBoxWeapon(inventory);
+            const nw=weapons[ni],wo={id:ni,mag:nw.maxMag,res:nw.maxRes};
+            if(!inventory[1]){inventory[1]=wo;equipWeaponSlot(1);}
+            else{inventory[activeSlot]=wo;equipWeaponSlot(activeSlot);}
+            showAnn('ACQUIRED: '+nw.name.toUpperCase()); updateUI();
+        }
+    }
+});
+document.addEventListener('keyup',e=>{if(keys.hasOwnProperty(e.code))keys[e.code]=false;});
+
+// ══════════════════════════════════════════════
+// POWER-UPS
+// ══════════════════════════════════════════════
+function spawnPowerUp(pos){
+    const type=Math.random()<0.5?'max_ammo':'instakill';
+    const color=type==='max_ammo'?0xffff00:0xff0000;
+    const drop=new THREE.Mesh(new THREE.BoxGeometry(0.4,0.4,0.4),new THREE.MeshBasicMaterial({color}));
+    drop.position.copy(pos); drop.position.y=0.5;
+    const gl=new THREE.PointLight(color,2.0,6); drop.add(gl);
+    drop.userData={type,spawnTime:clock.getElapsedTime()};
+    scene.add(drop); powerUps.push(drop);
+}
+function dispPowerAnn(text,color){
+    const el=document.getElementById('powerupAnnouncement');
+    el.innerText=text; el.style.color=color; el.style.display='block';
+    setTimeout(()=>el.style.opacity='1',10);
+    setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.style.display='none',300);},2000);
+}
+
+// ══════════════════════════════════════════════
+// ZOMBIE KILL
+// ══════════════════════════════════════════════
+function killZombie(z,pts){
+    killsSinceLastDrop++;
+    if(killsSinceLastDrop>=killsNeededForDrop){
+        spawnPowerUp(z.position);killsSinceLastDrop=0;killsNeededForDrop=Math.floor(Math.random()*5)+8;
+    }
+    scene.remove(z);zombies=zombies.filter(x=>x!==z);
+    zombiesAlive--;score+=pts;updateUI();
+    if(zombiesAlive===0&&zombiesSpawned===zombiesToSpawn) startNextWave();
+}
+
+// ══════════════════════════════════════════════
+// SHOOTING
+// ══════════════════════════════════════════════
+const raycaster=new THREE.Raycaster();
+function createTracer(startPos,dir,dist){
+    const mat=new THREE.LineBasicMaterial({color:0xffff88,transparent:true,opacity:1});
+    const off=new THREE.Vector3(0.2,-0.2,-0.5).applyQuaternion(camera.quaternion);
+    const s=startPos.clone().add(off), e=s.clone().add(dir.clone().multiplyScalar(dist));
+    const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([s,e]),mat);
+    scene.add(line); tracers.push({mesh:line,life:1.0});
+}
+function fireGun(){
+    const aw=inventory[activeSlot]; if(aw.mag<=0||isKnifing||isReloading) return;
+    const wd=weapons[aw.id]; aw.mag--; updateUI();
+    flashL.intensity=3.0; setTimeout(()=>flashL.intensity=0,50);
+    gunContainer.position.z+=0.1; gunContainer.rotation.x+=0.08;
+    setTimeout(()=>{gunContainer.position.z-=0.1;gunContainer.rotation.x-=0.08;},60);
+    const hits=new Set();
+    for(let p=0;p<wd.pellets;p++){
+        const dir=new THREE.Vector3((Math.random()-0.5)*wd.spread,(Math.random()-0.5)*wd.spread,-1).applyQuaternion(camera.quaternion).normalize();
+        raycaster.set(camera.position,dir);
+        let hd=40;
+        for(const hit of raycaster.intersectObjects(zombies,true)){
+            let obj=hit.object;while(obj&&!zombies.includes(obj))obj=obj.parent;
+            if(obj&&['inside','breaking','vaulting'].includes(obj.userData.state)){hits.add(obj);hd=hit.distance;break;}
+        }
+        createTracer(camera.position,dir,hd);
+    }
+    if(hits.size>0){
+        document.getElementById('crosshair').style.color='red';
+        setTimeout(()=>document.getElementById('crosshair').style.color='rgba(255,255,255,0.7)',100);
+        hits.forEach(z=>{const dmg=instakillActive?10000:wd.damage;z.userData.health-=dmg;score+=10;if(z.userData.health<=0)killZombie(z,50);else updateUI();});
+    }
+}
+
+// ══════════════════════════════════════════════
+// ZOMBIE SPAWN
+// ══════════════════════════════════════════════
+const skinMat =new THREE.MeshStandardMaterial({color:0x3d4a2b,roughness:1.0});
+const shirtMat=new THREE.MeshStandardMaterial({color:0x4a2525,roughness:1.0});
+const pantsMat=new THREE.MeshStandardMaterial({color:0x1a2a3a,roughness:1.0});
+const shoeMat =new THREE.MeshStandardMaterial({color:0x0a0a0a,roughness:0.8});
+
+function spawnZombie(){
+    const avail=doorBUnlocked?windowConfigs:doorAUnlocked?windowConfigs.slice(0,3+1):windowConfigs.slice(0,3);
+    const win=avail[Math.floor(Math.random()*avail.length)];
+    const z=new THREE.Group();
+    const tg=new THREE.Group(); tg.position.y=1.6;
+    const tm=new THREE.Mesh(new THREE.BoxGeometry(0.8,1.0,0.4),shirtMat); tm.castShadow=true; tg.add(tm);
+    const hd=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,0.5),skinMat); hd.position.y=0.75; hd.castShadow=true; tg.add(hd);
+    const mkArm=isLeft=>{
+        const s=isLeft?-1:1;
+        // Upper arm — pivot at shoulder, mesh hangs down
+        const uaG=new THREE.Group(); uaG.position.set(s*0.5,0.4,0); tg.add(uaG);
+        const uaM=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.4,0.2),shirtMat); uaM.position.set(0,-0.2,0); uaM.castShadow=true; uaG.add(uaM);
+        // Forearm — pivot at elbow
+        const faG=new THREE.Group(); faG.position.set(0,-0.4,0); uaG.add(faG);
+        const faM=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.4,0.18),skinMat); faM.position.set(0,-0.2,0); faM.castShadow=true; faG.add(faM);
+        const hn=new THREE.Mesh(new THREE.BoxGeometry(0.15,0.2,0.15),skinMat); hn.position.set(0,-0.5,0); hn.castShadow=true; faG.add(hn);
+        return{upper:uaG,lower:faG};
+    };
+    const mkLeg=isLeft=>{
+        const s=isLeft?-1:1;
+        // Upper leg — pivot at hip
+        const ulG=new THREE.Group(); ulG.position.set(s*0.25,-0.5,0); tg.add(ulG);
+        const ulM=new THREE.Mesh(new THREE.BoxGeometry(0.3,0.5,0.3),pantsMat); ulM.position.set(0,-0.25,0); ulM.castShadow=true; ulG.add(ulM);
+        // Calf — pivot at knee
+        const clG=new THREE.Group(); clG.position.set(0,-0.5,0); ulG.add(clG);
+        const clM=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.5,0.28),pantsMat); clM.position.set(0,-0.25,0); clM.castShadow=true; clG.add(clM);
+        const ft=new THREE.Mesh(new THREE.BoxGeometry(0.28,0.15,0.4),shoeMat); ft.position.set(0,-0.575,0.1); ft.castShadow=true; clG.add(ft);
+        return{upper:ulG,lower:clG};
+    };
+    const lA=mkArm(true),rA=mkArm(false),lL=mkLeg(true),rL=mkLeg(false);
+    z.add(tg); tg.rotation.x=0.2;
+    lA.upper.rotation.x=-1.5; rA.upper.rotation.x=-1.4;
+    lA.lower.rotation.x=-0.2; rA.lower.rotation.x=-0.3;
+    const off=new THREE.Vector3(win.inX,0,win.inZ).multiplyScalar(-4);
+    z.position.set(win.x+off.x,0,win.z+off.z);
+    z.lookAt(new THREE.Vector3(win.x,0,win.z));
+    z.userData={
+        state:'outside',targetPos:new THREE.Vector3(win.x,0,win.z),
+        windowId:win.id,health:100+(currentWave-1)*10,
+        speed:1.5+currentWave*0.1,animPhase:Math.random()*Math.PI*2,
+        lastAttackTime:0,vaultProgress:0,
+        path:[],pathIndex:0,lastPathTime:-1,
+        rig:{torso:tg,lArm:lA,rArm:rA,lLeg:lL,rLeg:rL}
+    };
+    scene.add(z); zombies.push(z);
+}
+
+// ══════════════════════════════════════════════
+// WAVE + RESTART + UI
+// ══════════════════════════════════════════════
+function startNextWave(){
+    currentWave++;zombiesToSpawn=Math.floor(zombiesToSpawn*1.3)+2;zombiesSpawned=0;
+    document.getElementById('waveDisplay').innerText=currentWave;
+    const el=document.getElementById('waveAnnouncement');
+    el.innerText='WAVE '+currentWave; el.style.display='block';
+    setTimeout(()=>el.style.opacity='1',10);
+    setTimeout(()=>{el.style.opacity='0';setTimeout(()=>el.style.display='none',500);},3000);
+}
+function restartGame(){
+    score=0;health=100;currentWave=1;zombiesToSpawn=5;zombiesSpawned=0;zombiesAlive=0;
+    windowState=[3,3,3,3,3,3];
+    inventory=[{id:0,mag:weapons[0].maxMag,res:weapons[0].maxRes},null];
+    equipWeaponSlot(0);
+    zombies.forEach(z=>scene.remove(z));zombies=[];
+    powerUps.forEach(p=>scene.remove(p));powerUps=[];
+    for(let i=0;i<6;i++) updateBarricades(i);
+    if(doorAUnlocked){doorAUnlocked=false;debrisA=new THREE.Group();buildDebrisPile(debrisA,0,-1,4);}
+    if(doorBUnlocked){doorBUnlocked=false;debrisB=new THREE.Group();buildDebrisPile(debrisB,0,11,4);}
+    isGameOver=false;buyPromptEl.style.display='none';navGrid=null;
+    camera.position.set(0,2,-10);
+    document.getElementById('waveDisplay').innerText=currentWave;
+    updateUI();
+    blocker.style.display='none'; isPaused=false;
+    document.body.style.cursor='none';
+    try { document.body.requestPointerLock(); } catch(e){}
+}
+function updateUI(){
+    const aw=inventory[activeSlot],wd=weapons[aw.id];
+    document.getElementById('weaponDisplay').innerText=wd.name;
+    document.getElementById('magDisplay').innerText=aw.mag;
+    document.getElementById('reserveDisplay').innerText=aw.res;
+    document.getElementById('scoreDisplay').innerText=score;
+    document.getElementById('swapHint').innerText=inventory[1]?'[Q to Swap]':'';
+    const hp=Math.max(0,health);
+    document.getElementById('healthBar').style.width=hp+'%';
+    document.getElementById('healthBar').style.backgroundColor=hp<40?'#dd0000':'#00dd00';
+    document.getElementById('powerupUI').innerText=instakillActive?'INSTA-KILL ACTIVE!':'';
+}
+function updateBuyPrompt(){
+    const cpos=camera.position;
+    if(!doorAUnlocked&&cpos.distanceTo(new THREE.Vector3(0,2,-1))<4.5){
+        bpTitle.innerText='Corridor — Clear Debris';bpPrice.innerText='750 Points';
+        buyPromptEl.style.display='block';return;
+    }
+    if(doorAUnlocked&&!doorBUnlocked&&cpos.distanceTo(new THREE.Vector3(0,2,11))<4.5){
+        bpTitle.innerText='Power Room — Clear Debris';bpPrice.innerText='1000 Points';
+        buyPromptEl.style.display='block';return;
+    }
+    if(doorBUnlocked&&cpos.distanceTo(mysteryBoxGroup.position)<4.0){
+        bpTitle.innerText='Mystery Box';bpPrice.innerText='1000 Points';
+        buyPromptEl.style.display='block';return;
+    }
+    buyPromptEl.style.display='none';
+}
+function updateAreaName(){
+    const px=camera.position.x, pz=camera.position.z;
+    if(px<-21&&pz>0&&pz<10)         areaNameEl.innerText='BASEMENT';
+    else if(px<-4&&pz>2.5&&pz<7.5) areaNameEl.innerText='STAIRWELL';
+    else if(pz<-1)                   areaNameEl.innerText='ALLIED WING';
+    else if(pz<11)                   areaNameEl.innerText='CORRIDOR';
+    else                             areaNameEl.innerText='POWER ROOM — AXIS WING';
+}
+
+// ══════════════════════════════════════════════
+// MAIN LOOP
+// ══════════════════════════════════════════════
+function animate(){
+    requestAnimationFrame(animate);
+    if(isPaused||isGameOver) return;
+    const delta=Math.min(clock.getDelta(),0.1);
+    const time=clock.getElapsedTime();
+
+    // Flicker Allied lights
+    flickerTimer-=delta;
+    if(flickerTimer<=0){
+        flickerTarget=0.8+Math.random()*0.6;
+        flickerTimer=0.08+Math.random()*0.25;
+    }
+    alliedL1.intensity+=(flickerTarget-alliedL1.intensity)*0.3;
+    alliedL2.intensity+=(flickerTarget*0.85-alliedL2.intensity)*0.3;
+
+    // Power indicator pulse
+    if(doorBUnlocked){
+        const pulse=0.4+Math.sin(time*3)*0.2;
+        powerLightA.intensity=pulse; powerLightB.intensity=pulse;
+    }
+
+    // MOVEMENT
+    const fwd=new THREE.Vector3();camera.getWorldDirection(fwd);fwd.y=0;fwd.normalize();
+    const rgt=new THREE.Vector3();rgt.crossVectors(fwd,camera.up).normalize();
+    const mv=new THREE.Vector3();
+    if(keys.KeyW)mv.add(fwd);if(keys.KeyS)mv.sub(fwd);
+    if(keys.KeyD)mv.add(rgt);if(keys.KeyA)mv.sub(rgt);
+    if(mv.lengthSq()>0)mv.normalize();
+    camera.position.add(mv.multiplyScalar(6.0*delta));
+    resolveCollisions(camera.position);
+    // Smooth camera height — follows floor level (stairs, basement, ground)
+    const targetY = window.getFloorHeight(camera.position.x, camera.position.z) + 2;
+    camera.position.y += (targetY - camera.position.y) * Math.min(1, 18 * delta);
+
+    // REGEN + TIMERS
+    if(time-lastHitTime>4.0&&health<100){health=Math.min(100,health+delta*15);updateUI();}
+    if(instakillActive&&time>instakillEndTime){instakillActive=false;updateUI();}
+
+    // FIRING
+    const aw=inventory[activeSlot],wd=weapons[aw.id];
+    if(isMouseDown&&wd.auto&&aw.mag>0&&!isKnifing&&!isReloading){
+        if(time-lastFireTime>wd.rate){fireGun();lastFireTime=time;}
+    }else if(isMouseDown&&!wd.auto&&canShootSemi&&aw.mag>0&&!isKnifing&&!isReloading){
+        fireGun();canShootSemi=false;
+    }
+
+    // TRACERS
+    for(let i=tracers.length-1;i>=0;i--){
+        const t=tracers[i];t.life-=delta*10;
+        if(t.life<=0){scene.remove(t.mesh);tracers.splice(i,1);}
+        else t.mesh.material.opacity=t.life;
+    }
+
+    // POWERUPS
+    for(let i=powerUps.length-1;i>=0;i--){
+        const p=powerUps[i];
+        p.rotation.y+=delta*2;p.position.y=0.5+Math.sin(time*3)*0.1;
+        if(camera.position.distanceTo(p.position)<2.0){
+            if(p.userData.type==='max_ammo'){
+                inventory.forEach(it=>{if(it){it.mag=weapons[it.id].maxMag;it.res=weapons[it.id].maxRes;}});
+                dispPowerAnn('MAX AMMO','#ffff00');
+            }else{instakillActive=true;instakillEndTime=time+30;dispPowerAnn('INSTA-KILL','#ff0000');}
+            scene.remove(p);powerUps.splice(i,1);updateUI();
+        }else if(time-p.userData.spawnTime>15){scene.remove(p);powerUps.splice(i,1);}
+    }
+
+    // ZOMBIE SPAWN
+    if(zombiesSpawned<zombiesToSpawn&&zombiesAlive<15){
+        if(time-lastSpawnTime>baseSpawnInterval){spawnZombie();zombiesSpawned++;zombiesAlive++;lastSpawnTime=time;}
+    }
+
+    // ZOMBIE AI
+    zombies.forEach(z=>{
+        const ud=z.userData;
+        ud.animPhase+=delta*ud.speed*4;
+        if(ud.state==='outside'||ud.state==='inside'){
+            const ap=ud.animPhase;
+            ud.rig.lLeg.upper.rotation.x=Math.sin(ap)*0.6;
+            ud.rig.lLeg.lower.rotation.x=Math.max(0,Math.sin(ap+1))*0.5;
+            ud.rig.rLeg.upper.rotation.x=Math.sin(ap+Math.PI)*0.6;
+            ud.rig.rLeg.lower.rotation.x=Math.max(0,Math.sin(ap+Math.PI+1))*0.5;
+            ud.rig.torso.position.y=1.6+Math.abs(Math.sin(ap))*0.1;
+            ud.rig.torso.rotation.z=Math.sin(ap*0.5)*0.05;
+        }
+        if(ud.state==='outside'){
+            z.lookAt(ud.targetPos);z.translateZ(delta*ud.speed);
+            if(z.position.distanceTo(ud.targetPos)<0.5)ud.state='breaking';
+        }else if(ud.state==='breaking'){
+            z.lookAt(ud.targetPos);
+            ud.rig.lArm.upper.rotation.x=-1.5+Math.sin(time*5)*0.5;
+            ud.rig.rArm.upper.rotation.x=-1.5+Math.sin(time*5+Math.PI)*0.5;
+            if(time-ud.lastAttackTime>1.5){
+                if(windowState[ud.windowId]>0){windowState[ud.windowId]--;updateBarricades(ud.windowId);ud.lastAttackTime=time;}
+                else{ud.state='vaulting';ud.rig.lArm.upper.rotation.x=-1.5;ud.rig.rArm.upper.rotation.x=-1.5;}
+            }
+        }else if(ud.state==='vaulting'){
+            ud.vaultProgress+=delta*1.5;
+            const win=windowConfigs.find(w=>w.id===ud.windowId);
+            const innerTarget=ud.targetPos.clone().add(new THREE.Vector3(win.inX,0,win.inZ).multiplyScalar(2));
+            z.position.lerpVectors(ud.targetPos,innerTarget,ud.vaultProgress);
+            ud.rig.torso.position.y=1.6+Math.sin(ud.vaultProgress*Math.PI)*0.5;
+            if(ud.vaultProgress>=1.0){ud.state='inside';ud.rig.torso.position.y=1.6;ud.path=[];ud.pathIndex=0;ud.lastPathTime=-1;}
+        }else if(ud.state==='inside'){
+            const pf=new THREE.Vector3(camera.position.x,0,camera.position.z);
+            if(time-ud.lastPathTime>0.0){
+                ud.path=findPath(z.position,camera.position);ud.pathIndex=0;ud.lastPathTime=time;
+            }
+            let mt=pf;
+            if(ud.path&&ud.pathIndex<ud.path.length){
+                const wp=ud.path[ud.pathIndex],wpW=gridToWorld(wp.c,wp.r);wpW.y=0;
+                if(z.position.distanceTo(wpW)<NAV_CELL*0.75){
+                    ud.pathIndex++;
+                    if(ud.pathIndex<ud.path.length){mt=gridToWorld(ud.path[ud.pathIndex].c,ud.path[ud.pathIndex].r);mt.y=0;}
+                }else mt=wpW;
+            }
+            const prev=z.position.clone();
+            z.lookAt(mt);z.translateZ(delta*ud.speed);
+            if(!isNavWalkable(z.position.x,z.position.z)){z.position.copy(prev);ud.lastPathTime=-1;}
+            if(z.position.distanceTo(pf)<1.5&&time-ud.lastAttackTime>1.0){
+                health-=25;lastHitTime=time;ud.lastAttackTime=time;
+                ud.rig.lArm.upper.rotation.x=-2.5;ud.rig.rArm.upper.rotation.x=-2.5;
+                setTimeout(()=>{if(ud.rig){ud.rig.lArm.upper.rotation.x=-1.5;ud.rig.rArm.upper.rotation.x=-1.5;}},200);
+                scene.fog.color.setHex(0x550000);
+                setTimeout(()=>scene.fog.color.setHex(0x060808),200);
+                updateUI();
+                if(health<=0){
+                    isGameOver=true;blocker.style.display='flex';buyPromptEl.style.display='none';
+                    document.body.style.cursor='default';
+                    instructions.innerHTML='<span style="font-size:48px;color:darkred;font-weight:bold;">YOU DIED</span><br><br>Survived to Wave '+currentWave+'<br>Score: '+score+'<br><br><i>Press SPACE to Restart</i>';
+                    try { document.exitPointerLock(); } catch(e){}
+                }
+            }
+        }
+    });
+
+    updateBuyPrompt();
+    updateAreaName();
+    renderer.render(scene,camera);
+}
+
+updateUI();
+animate();
+</script>
+</body>
+</html>
